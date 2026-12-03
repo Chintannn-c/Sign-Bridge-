@@ -1,41 +1,21 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import './SignBridgeSplash.css';
 
-const LETTERS = [
-  { char: 'S', anim: 's', group: 'a' },
-  { char: 'I', anim: 'i1', group: 'b' },
-  { char: 'G', anim: 'g1', group: 'c' },
-  { char: 'N', anim: 'n', group: 'a' },
-  { char: 'B', anim: 'b', group: 'b' },
-  { char: 'R', anim: 'r', group: 'c' },
-  { char: 'I', anim: 'i2', group: 'a' },
-  { char: 'D', anim: 'd', group: 'b' },
-  { char: 'G', anim: 'g2', group: 'c' },
-  { char: 'E', anim: 'e', group: 'b' },
-];
+const LETTERS = ['S', 'I', 'G', 'N', 'B', 'R', 'I', 'D', 'G', 'E'];
 
-// Grouped into 3 animated sky/bubble layers to stay strictly within the 12-layer budget
-const BUBBLE_GROUPS_DESKTOP = [
-  [
-    { x: '12%', y: '78%', size: 6 },
-    { x: '56%', y: '86%', size: 13 },
-    { x: '84%', y: '72%', size: 8 },
-  ],
-  [
-    { x: '25%', y: '88%', size: 11 },
-    { x: '68%', y: '74%', size: 7 },
-    { x: '91%', y: '84%', size: 10 },
-  ],
-  [
-    { x: '39%', y: '82%', size: 5 },
-    { x: '76%', y: '90%', size: 12 },
-  ],
+// Single lightweight bubble layer (0 on mobile/low-end) to stay strictly under 10 GPU layers
+const BUBBLES_DESKTOP = [
+  { x: '14%', y: '78%', size: 6 },
+  { x: '34%', y: '85%', size: 10 },
+  { x: '58%', y: '82%', size: 12 },
+  { x: '78%', y: '75%', size: 7 },
+  { x: '89%', y: '86%', size: 9 },
 ];
 
 const REDUCED_TOTAL_MS = 1200;
 const REDUCED_REVEAL_MS = 400;
 const FONT_TIMEOUT_MS = 600;
-const ZOOM_START_RATIO = 0.70; // 2.8s at 4000ms
+const ZOOM_START_RATIO = 0.86; // Mount app after wordmark fade-out so zoom never hitches
 
 function detectDeviceCapabilities() {
   if (typeof window === 'undefined') {
@@ -67,10 +47,9 @@ export const SignBridgeSplash = React.memo(({
     Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
 
   const caps = useMemo(detectDeviceCapabilities, []);
-  const bubbleGroups = useMemo(() => {
-    if (isReduced || caps.initialLite) return [];
-    if (caps.isMobile) return BUBBLE_GROUPS_DESKTOP.map((g) => g.slice(0, 1));
-    return BUBBLE_GROUPS_DESKTOP;
+  const bubbles = useMemo(() => {
+    if (isReduced || caps.initialLite || caps.isMobile) return [];
+    return BUBBLES_DESKTOP;
   }, [caps.initialLite, caps.isMobile, isReduced]);
 
   const [runKey, setRunKey] = useState(0);
@@ -224,14 +203,13 @@ export const SignBridgeSplash = React.memo(({
     >
       <span className="sb-sr-only">SignBridge</span>
 
-      {/* Pre-softened radial background blobs & grouped bubbles (<= 5 layers) */}
+      {/* Minimal radial blobs + single bubble layer (<= 10 total compositor layers) */}
       <div className="sb-bg-layer" aria-hidden="true">
         <div className="sb-blob sb-blob-sage" />
         <div className="sb-blob sb-blob-tan" />
-        {!caps.isLowEnd && <div className="sb-blob sb-blob-white" />}
-        {bubbleGroups.map((group, gi) => (
-          <div key={gi} className={`sb-bubble-layer sb-bubble-layer-${gi}`}>
-            {group.map((b, bi) => (
+        {bubbles.length > 0 && (
+          <div className="sb-bubble-layer">
+            {bubbles.map((b, bi) => (
               <span
                 key={bi}
                 className="sb-bubble"
@@ -239,73 +217,48 @@ export const SignBridgeSplash = React.memo(({
               />
             ))}
           </div>
-        ))}
+        )}
       </div>
 
       <div className="sb-vignette" aria-hidden="true" />
-      {!isLite && <div className="sb-speed-ring" data-hide-on-end="true" aria-hidden="true" />}
-      {!isLite && <div className="sb-bloom" data-hide-on-end="true" aria-hidden="true" />}
 
-      <div className="sb-dolly-stage">
-        <div className="sb-zoom-stage">
-          <div className="sb-brand-lockup">
-            <div className="sb-wordmark-zoom">
-              <div className="sb-wordmark-settle">
-                <div className="sb-wordmark" aria-hidden="true">
-                  {!isLite && <div className="sb-wordmark-depth">SIGNBRIDGE</div>}
-                  {!isLite && <div className="sb-wordmark-preblur">SIGNBRIDGE</div>}
-
-                  {LETTERS.map(({ char, anim, group }, idx) => (
-                    <span
-                      key={idx}
-                      className={`sb-letter-spread sb-float-group-${group}`}
-                      style={{ '--char-index': idx, '--spread': idx - 4.5 }}
-                    >
-                      {!isLite && (
-                        <span
-                          className={`sb-letter-ghost sb-anim-${anim}`}
-                          data-hide-on-end="true"
-                        >
-                          {char}
-                        </span>
-                      )}
-
-                      <span className={`sb-letter-slot sb-anim-${anim} sb-accent-${anim}`}>
-                        <span className="sb-letter-lift">
-                          {anim === 'd' ? (
-                            <span className="sb-d-curtain">
-                              <span className="sb-d-inner sb-glyph-base">{char}</span>
-                            </span>
-                          ) : (
-                            <span className="sb-glyph-base">{char}</span>
-                          )}
-                          <span className="sb-glyph-sage-clip" data-hide-on-end="true">
-                            <span className="sb-glyph-sage">{char}</span>
-                          </span>
-                        </span>
-                        {!isLite && anim === 'i1' && (
-                          <span className="sb-i1-bubbles" data-hide-on-end="true">
-                            <span className="sb-i1-dot sb-i1-dot-a" />
-                            <span className="sb-i1-dot sb-i1-dot-b" />
-                          </span>
-                        )}
-                      </span>
+      <div className="sb-zoom-stage">
+        <div className="sb-brand-lockup">
+          <div className="sb-wordmark-zoom">
+            <div className="sb-wordmark-settle">
+              <div className="sb-wordmark" aria-hidden="true">
+                {LETTERS.map((char, idx) => (
+                  <span
+                    key={idx}
+                    className="sb-letter-mask"
+                    style={{ '--char-index': idx }}
+                  >
+                    <span className="sb-letter-slot">
+                      <span className="sb-glyph-base">{char}</span>
                     </span>
-                  ))}
+                  </span>
+                ))}
 
-                  {!isLite && (
-                    <div className="sb-sweep-track" data-hide-on-end="true">
-                      <div className="sb-sweep-band" />
-                    </div>
-                  )}
-                </div>
+                {!isLite && (
+                  <div className="sb-sweep-track" data-hide-on-end="true">
+                    <div className="sb-sweep-band" />
+                  </div>
+                )}
               </div>
             </div>
+          </div>
 
-            <div className="sb-underline-wrap" aria-hidden="true">
-              <div className="sb-underline" />
-              {!isLite && <span className="sb-underline-dot" data-hide-on-end="true" />}
-            </div>
+          <div className="sb-underline-wrap" aria-hidden="true">
+            <div className="sb-underline" />
+            {!isLite && (
+              <div className="sb-underline-dot-track" data-hide-on-end="true">
+                <span className="sb-underline-dot" />
+              </div>
+            )}
+          </div>
+
+          <div className="sb-tagline" aria-hidden="true">
+            BRIDGING SIGNS &amp; SPEECH
           </div>
         </div>
       </div>

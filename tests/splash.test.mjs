@@ -23,7 +23,7 @@ test('SignBridgeSplash enforces compositor-only keyframes, containment, 2x rAF g
   assert.match(css, /contain:\s*strict/);
   assert.match(css, /contain:\s*layout paint style/);
   assert.match(css, /--splash-duration:\s*4000ms/);
-  assert.match(css, /scale\(28\)/);
+  assert.match(css, /scale\(1\.16\)/);
 
   // Extract all @keyframes blocks and verify zero animated filter or clip-path inside keyframes
   const keyframesOnly = css.slice(css.indexOf('@keyframes'));

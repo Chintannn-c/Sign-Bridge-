@@ -108,6 +108,16 @@ const HandTrackingOverlayComponent = ({
     // Reset last palms array every frame before drawing so no hands = empty palms
     lastPalmsRef.current = [];
 
+    // Early-return before DPR sizing / canvas transforms when idle
+    if (!isActive) {
+      if (wasActiveRef.current) {
+        ctx.clearRect(0, 0, width, height);
+        wasActiveRef.current = false;
+      }
+      trailsRef.current = [{}, {}];
+      return;
+    }
+
     // HiDPI backing store scaling
     const dpr = typeof window !== 'undefined' ? (window.devicePixelRatio || 1) : 1;
     const { pixelWidth, pixelHeight } = calculateBackingStore(width, height, dpr);
@@ -118,15 +128,6 @@ const HandTrackingOverlayComponent = ({
     }
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-    // Skip drawing if idle and already cleared
-    if (!isActive) {
-      if (wasActiveRef.current) {
-        ctx.clearRect(0, 0, width, height);
-        wasActiveRef.current = false;
-      }
-      trailsRef.current = [{}, {}];
-      return;
-    }
     wasActiveRef.current = true;
     ctx.clearRect(0, 0, width, height);
 
