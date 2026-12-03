@@ -115,6 +115,7 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for component boundaries and data contrac
 
 ```text
 SignBridge/
+├── .github/workflows/ci-cd.yml     # GitHub Actions CI/CD (lint, tests, build, K8s validate, GHCR push)
 ├── Dockerfile.backend              # Python 3.11 slim image (Waitress :5000 + WebSockets :5001, non-root appuser)
 ├── Dockerfile.frontend             # Node 20 builder -> Nginx Alpine static server + proxy
 ├── docker-compose.yml              # Local multi-container stack + persistent sqlite_data:/data volume
@@ -345,6 +346,7 @@ All metrics below are measured directly on the repository's partitioned datasets
 | **Backend Pytest** | `python -m pytest backend/tests` | **`72/72` passed** across `8` test modules (models, WS, LLM failover, state machine, schema) |
 | **Alphabet Benchmark** | `python backend/benchmark_alphabet_models.py` | **`83.03%` acc / `87.12%` Macro F1 / `14.77 ms` latency** on `4,902` test samples |
 | **Docker Compose** | `docker compose config --quiet` | Validated compose syntax (`backend` + `frontend` + `sqlite_data` volume) |
+| **CI/CD** | [ci-cd.yml](.github/workflows/ci-cd.yml) | Runs lint, Vite build, JS & Pytest suites, Kustomize dry-run, and pushes GHCR images on `main` |
 
 ---
 

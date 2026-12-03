@@ -20,9 +20,10 @@ RUN useradd -m -u 1000 appuser
 
 WORKDIR /app
 
-# Copy requirements and install dependencies
+# Copy requirements and install CPU dependencies (keeps image slim without CUDA wheels)
 COPY backend/requirements.txt ./
-RUN pip install --no-cache-dir -r requirements.txt
+RUN pip install --no-cache-dir "torch>=2.0.0" --index-url https://download.pytorch.org/whl/cpu && \
+    pip install --no-cache-dir -r requirements.txt
 
 # Copy backend application source code
 COPY backend/ ./backend/
