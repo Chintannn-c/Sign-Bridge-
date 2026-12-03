@@ -1,5 +1,4 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
 import { Keyboard, Send, X, Trash2 } from 'lucide-react';
 import { CameraView } from './CameraView';
 import { SentenceBuilder } from './SignLanguageAssistant/SentenceBuilder';
@@ -101,74 +100,66 @@ export const HumanPanel = React.memo(({
         <div className="message-draft-composer">
           {/* Draft Text Display Area */}
           <div className="draft-text-area" ref={textScrollContainerRef}>
-            <AnimatePresence mode="wait">
-              {showTextbox ? (
-                <motion.div
-                  key="textbox"
-                  initial={{ opacity: 0, y: 6 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0, y: -6 }}
-                  transition={{ duration: 0.18 }}
-                  style={{ width: '100%' }}
-                  onClick={e => e.stopPropagation()}
-                >
-                  <form onSubmit={handleSubmit} className="draft-input-form">
-                    <input
-                      type="text"
-                      placeholder="Type custom text/question..."
-                      value={tempInput}
-                      onChange={(e) => setTempInput(e.target.value)}
-                      autoFocus
-                      className="draft-input-field"
-                    />
-                    <button
-                      type="submit"
-                      disabled={!tempInput.trim()}
-                      className="draft-input-send-btn"
-                      title="Send message"
-                    >
-                      <Send size={14} />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setShowTextbox(false)}
-                      className="draft-input-close-btn"
-                      title="Close"
-                    >
-                      <X size={14} />
-                    </button>
-                  </form>
-                </motion.div>
-              ) : (
-                <motion.div
-                  key="draft-display"
-                  initial={{ opacity: 0 }}
-                  animate={{ opacity: 1 }}
-                  exit={{ opacity: 0 }}
-                  transition={{ duration: 0.15 }}
-                  style={{ width: '100%' }}
-                >
-                  {hasLiveSentence ? (
-                    <div className="draft-sentence-text">
-                      <span>{sentenceBuffer.length > 1 ? sentenceBuffer.slice(0, -1) : ''}</span>
-                      <span key={`last-${sentenceBuffer.length}`} className="draft-last-char">
-                        {sentenceBuffer.slice(-1) === ' ' ? '\u00A0' : sentenceBuffer.slice(-1)}
-                      </span>
-                      <span className="draft-cursor" />
-                    </div>
-                  ) : (
-                    <div
-                      className="draft-placeholder-text"
-                      onClick={() => setShowTextbox(true)}
-                      title="Click to type with keyboard"
-                    >
-                      {displayText}
-                      {isStreaming && <span className="streaming-cursor-teal" />}
-                    </div>
-                  )}
-                </motion.div>
-              )}
-            </AnimatePresence>
+            {showTextbox ? (
+              <div
+                key="textbox"
+                className="sb-fade-up"
+                style={{ width: '100%' }}
+                onClick={e => e.stopPropagation()}
+              >
+                <form onSubmit={handleSubmit} className="draft-input-form">
+                  <input
+                    type="text"
+                    placeholder="Type custom text/question..."
+                    value={tempInput}
+                    onChange={(e) => setTempInput(e.target.value)}
+                    autoFocus
+                    className="draft-input-field"
+                  />
+                  <button
+                    type="submit"
+                    disabled={!tempInput.trim()}
+                    className="draft-input-send-btn"
+                    title="Send message"
+                  >
+                    <Send size={14} />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowTextbox(false)}
+                    className="draft-input-close-btn"
+                    title="Close"
+                  >
+                    <X size={14} />
+                  </button>
+                </form>
+              </div>
+            ) : (
+              <div
+                key="draft-display"
+                className="sb-fade-in"
+                style={{ width: '100%' }}
+              >
+                {hasLiveSentence ? (
+                  <div className="draft-sentence-text">
+                    <span>{sentenceBuffer.length > 1 ? sentenceBuffer.slice(0, -1) : ''}</span>
+                    <span key={`last-${sentenceBuffer.length}`} className="draft-last-char">
+                      {sentenceBuffer.slice(-1) === ' ' ? '\u00A0' : sentenceBuffer.slice(-1)}
+                    </span>
+                    <span className="draft-cursor" />
+                  </div>
+                ) : (
+                  <div
+                    className="draft-placeholder-text"
+                    onClick={() => setShowTextbox(true)}
+                    title="Click to type with keyboard"
+                  >
+                    {displayText}
+                    {isStreaming && <span className="streaming-cursor-teal" />}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
 
           {/* Action Toolbar */}
@@ -187,7 +178,7 @@ export const HumanPanel = React.memo(({
               }
             }}
             inactivityCountdown={recognitionState?.inactivityCountdown}
-            autoSendEnabled={recognitionState?.autoSendEnabled ?? true}
+            autoSendEnabled={recognitionState?.autoSendEnabled ?? false}
             onToggleAutoSend={() => recognitionState?.setAutoSendEnabled?.(prev => !prev)}
             onCancelCountdown={recognitionState?.cancelInactivityCountdown}
           />

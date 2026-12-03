@@ -1,5 +1,4 @@
 import React, { useState } from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
 import { Delete, Trash2, Volume2, Sparkles, Hand, Clock, Send } from 'lucide-react';
 
 export const SentenceBuilder = React.memo(({
@@ -11,7 +10,7 @@ export const SentenceBuilder = React.memo(({
   onAIRefine,
   onSend,
   inactivityCountdown = null,
-  autoSendEnabled = true,
+  autoSendEnabled = false,
   onToggleAutoSend = null,
   onCancelCountdown = null,
 }) => {
@@ -41,31 +40,25 @@ export const SentenceBuilder = React.memo(({
   return (
     <div className="draft-controls-wrap">
       {/* Animated Status Strip: Countdown */}
-      <AnimatePresence>
-        {inactivityCountdown !== null && sentence ? (
-          <motion.div 
-            key="countdown-pill"
-            initial={{ opacity: 0, y: -6, scale: 0.96 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: -4, scale: 0.96 }}
-            transition={{ duration: 0.2 }}
-            className="draft-status-pill countdown-pill"
-          >
-            <Clock size={13} className="animate-spin text-indigo-500" />
-            <span>Auto-sending in <strong>{inactivityCountdown}s</strong></span>
-            {onCancelCountdown && (
-              <button
-                type="button"
-                onClick={onCancelCountdown}
-                className="draft-pill-cancel-btn"
-                title="Cancel countdown"
-              >
-                Cancel
-              </button>
-            )}
-          </motion.div>
-        ) : null}
-      </AnimatePresence>
+      {inactivityCountdown !== null && sentence ? (
+        <div
+          key="countdown-pill"
+          className="draft-status-pill countdown-pill sb-pop-in"
+        >
+          <Clock size={13} className="animate-spin text-indigo-500" />
+          <span>Auto-sending in <strong>{inactivityCountdown}s</strong></span>
+          {onCancelCountdown && (
+            <button
+              type="button"
+              onClick={onCancelCountdown}
+              className="draft-pill-cancel-btn"
+              title="Cancel countdown"
+            >
+              Cancel
+            </button>
+          )}
+        </div>
+      ) : null}
 
       {/* Clean, Balanced Action Toolbar */}
       <div className="draft-toolbar">

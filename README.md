@@ -40,7 +40,7 @@
 Indian Sign Language (ISL) is predominantly **two-handed** and relies on both handshapes and body-relative signing space. **SignBridge** provides two synchronized communication paths on a split-screen kiosk:
 
 1. **Perception Engine (Deaf → Hearing):** Tracks `42` 3D hand landmarks (`126` floats) plus `5` upper-body pose anchors (`15` floats: nose, shoulders, elbows) in the browser using MediaPipe Holistic (with automatic Hands fallback), smooths coordinates with a **One-Euro filter** (`LandmarkSmoother`) and `4`-frame occlusion coasting at `30–60 FPS`, and streams frames over WebSockets (`:5001`) or REST (`:5000`). A calibrated **XGBoost + Anatomical ST-GCN ensemble** classifies `26` letters (`A–Z`) and a **Two-Stream Temporal Conformer** classifies `58` dynamic words (including `NONE` idle/transition filtering). Uncertain signs attach `top_k` candidates so a multi-key **Groq → Gemini** pipeline reconstructs natural English sentences and speaks them via Web Speech TTS.
-2. **Actuation Engine (Hearing → Deaf):** Converts spoken/typed responses into ISL keywords in parallel with UI rendering and commands dual 5-finger robotic hands (`10× SG90` micro-servos via Arduino USB serial @ `9600` baud, or an extensible `ROS2ActuatorStub`).
+2. **Actuation Engine (Hearing → Deaf):** Converts spoken/typed responses into ISL keywords in parallel with UI rendering and commands dual 5-finger robotic hands (`10× SG90` micro-servos via Arduino USB serial @ `9600` baud).
 
 ---
 
@@ -55,11 +55,14 @@ Indian Sign Language (ISL) is predominantly **two-handed** and relies on both ha
   - Returns `top_k` candidate hypotheses and `needs_crop` flags for ambiguity resolution, gated by confidence (`0.75`), margin (`0.10`), and per-class centroid distance validation.
 - **Two-Stream Temporal Word Recognizer ([temporal_conformer.py](backend/models/temporal_conformer.py), [word_recognizer.py](backend/services/word_recognizer.py)):**
   - Separates clip-anchored body-space trajectories (`Stream A`) from wrist-centered finger handshapes (`Stream B`) into a `252`-D temporal tensor over `30` frames.
-  - `58` word classes (including explicit `NONE` idle/transition rejection) via `TemporalConformerWordClassifier` (`Depthwise Conv1D` + 2-layer Transformer + Attention Pooling), with `RandomForest` `.pkl` fallback.
-- **Top-K LLM Disambiguation & Parallel Actuation ([app.py](backend/app.py), [groq_manager.py](backend/services/groq_manager.py), [gemini_manager.py](backend/services/gemini_manager.py)):**
+  - `58` word classes (including explicit `NONE` idle/transition rejection) via `TemporalConformerWordClassifier` (`Depthwise Conv1D` + 2-layer Transformer + Attention Pooling).
+- **Locked-60fps Compositor Splash & Kiosk UX ([SignBridgeSplash.jsx](src/components/SignBridgeSplash.jsx), [useGestureRecognition.js](src/hooks/useGestureRecognition.js)):**
+  - `4.0s` uniform CSS (`transform`/`opacity`-only) brand reveal gated on font load + `2× requestAnimationFrame`, mounting `SignBridgeKiosk` under the splash at `70%` (`2.8s`) with `.is-lite` layer fallback on constrained devices.
+  - Manual Send default (`autoSendEnabled = false` by default, toggleable in camera/draft controls) so users review signed drafts before dispatching LLM refinement and TTS.
+- **Top-K LLM Disambiguation & Parallel Actuation ([app.py](backend/app.py), [llm_provider.py](backend/services/llm_provider.py), [groq_manager.py](backend/services/groq_manager.py), [gemini_manager.py](backend/services/gemini_manager.py)):**
   - Passes ambiguous sign alternatives (`alternatives`) into `/api/llm/refine`.
-  - Prioritizes fast Groq models (`llama-3.3-70b-versatile`, `llama-3.1-8b-instant`) with caller-enforced timeouts, dual-key rotation, automatic failover to Google Gemini (`google-genai` / `google.generativeai`), and offline keyword fallback.
-  - Parallelizes `/api/llm/simplify` + `/api/robot/sign` when generating kiosk replies ([useISLTranslation.js](src/hooks/useISLTranslation.js)).
+  - Prioritizes fast Groq models (`llama-3.3-70b-versatile`, `llama-3.1-8b-instant`) with caller-enforced timeouts, dual-key rotation, automatic failover to Google Gemini (`google-genai`), and offline keyword fallback.
+  - Simplifies replies to ISL keywords and dispatches `/api/robot/sign` cleanly ([useISLTranslation.js](src/hooks/useISLTranslation.js)).
 
 ---
 
@@ -67,13 +70,13 @@ Indian Sign Language (ISL) is predominantly **two-handed** and relies on both ha
 
 | Layer | Technology | Purpose |
 | :--- | :--- | :--- |
-| **Frontend** | React 19, Vite 8, Framer Motion, Lucide | Split-screen kiosk UI, HUD overlays, Web Speech synthesis |
+| **Frontend** | React 19, Vite 8, CSS Compositor Animations, Lucide | Split-screen kiosk UI, `4.0s` brand splash, HUD overlays, Web Speech synthesis |
 | **Vision & Smoothing** | MediaPipe Holistic & Hands, One-Euro Filter | In-browser `42` hand + `5` upper-body landmarks (`30–60 FPS`) |
 | **Transport & Server** | Flask 3.0, Waitress 3.0, `websockets` | REST API (`:5000`), live prediction WebSocket (`:5001`), rate limits |
-| **ML / Deep Learning** | XGBoost, PyTorch, Scikit-Learn, NumPy | Calibrated Hybrid Letter Ensemble & Two-Stream Word Conformer |
+| **ML / Deep Learning** | XGBoost, PyTorch, NumPy | Calibrated Hybrid Letter Ensemble & Two-Stream Word Conformer |
 | **LLM Providers** | Groq SDK, Google GenAI SDK | Gloss refinement, conversational Q&A, ISL simplification |
-| **Storage & Hardware** | SQLite 3, PySerial, Arduino (C++), ROS2 Stub | Dialogue persistence (`/data/signbridge.db`) & `10`-servo control |
-| **Containers & Orchestration** | Docker, Docker Compose, Nginx, Kubernetes | Multi-stage builds, reverse proxy, PVC storage, Ingress routing |
+| **Storage & Hardware** | SQLite 3, PySerial, Arduino (C++) | Dialogue persistence (`/data/signbridge.db`) & `10`-servo control |
+| **Containers & Orchestration** | Docker, Docker Compose, Nginx, Kubernetes | Multi-stage builds, reverse proxy, PVC storage, Ingress & Kustomize |
 
 ---
 
@@ -99,7 +102,7 @@ flowchart TD
 
     subgraph Actuation["Robotic Actuation"]
         Reply["Assistant / Staff Reply"] -->|/api/llm/simplify| Gloss["ISL Keyword Sequence"]
-        Gloss -->|/api/robot/sign| Serial["PySerial (9600 baud) / ROS2 Stub"]
+        Gloss -->|/api/robot/sign| Serial["PySerial (9600 baud USB)"]
         Serial --> Servos["10x SG90 Servos (Dual Hands)"]
     end
 ```
@@ -118,6 +121,7 @@ SignBridge/
 ├── nginx.conf                      # SPA fallback + /api/ (:5000) & /ws (:5001) WebSocket proxy
 ├── .dockerignore                   # Excludes datasets, venv, .env, local caches, *_backup model weights
 ├── k8s/
+│   ├── kustomization.yaml            # Kustomize bundle (kubectl apply -k k8s/)
 │   ├── configmap.yaml              # PORT=5000, HOST=0.0.0.0, WS_PORT=5001, WS_HOST=0.0.0.0
 │   ├── secret.yaml                 # GROQ_API_KEY, GOOGLE_API_KEY, SIGNBRIDGE_API_KEY placeholders
 │   ├── backend-deployment.yaml     # Backend Deployment (fsGroup: 1000) + 1Gi PVC + ClusterIP Service
@@ -125,27 +129,31 @@ SignBridge/
 │   └── ingress.yaml                # ingressClassName: nginx routing /, /api -> :5000, /ws -> :5001
 ├── backend/
 │   ├── app.py                      # Flask REST API, rate limiting, Waitress WSGI & WS launcher
-│   ├── requirements.txt            # Pinned/bounded backend dependencies
+│   ├── requirements.txt            # Pinned/bounded runtime backend dependencies
+│   ├── requirements-train.txt      # Training-only dependencies (scikit-learn, mediapipe, opencv)
 │   ├── train_unified.py            # Training pipeline (--letters-only, --stgcn-only, --words-only)
 │   ├── benchmark_alphabet_models.py# Validation calibration + held-out test suite comparison
 │   ├── database/schema.py          # SQLite schema & parameterized conversation/dataset queries
 │   ├── models/
 │   │   ├── st_gcn.py               # STGCNHandClassifier (anatomical/mean pooling) & legacy STGCN_BiLSTM
 │   │   ├── temporal_conformer.py   # TemporalConformerWordClassifier (Two-Stream Conformer)
+│   │   ├── cnn_bilstm.py           # Legacy CNN-BiLSTM word classifier support
 │   │   ├── isl_xgboost_model.pkl   # Active XGBoost alphabet model (geometric_invariants_208d)
 │   │   ├── isl_stgcn_model.pt      # Active ST-GCN model (pooling=anatomical)
 │   │   ├── isl_cnn_lstm_word_model.pt # Active 58-class Temporal Conformer word checkpoint
-│   │   ├── isl_word_classifier.pkl # Compact Random Forest word backup
+│   │   ├── letter_centroids.json   # Per-class centroid validation statistics
 │   │   └── *_training_meta.json    # Measured training & held-out benchmark metadata
 │   ├── services/
 │   │   ├── feature_extractor.py    # 208-D invariants, palm-frame alignment, Two-Stream 252-D features
+│   │   ├── landmark_utils.py       # Canonical hand-slot ordering & landmark normalization
 │   │   ├── translator_model.py     # Hybrid ensemble inference, Top-K output, CentroidValidator
 │   │   ├── word_recognizer.py      # Conformer/BiLSTM word sequence recognizer + motion gate
 │   │   ├── websocket_server.py     # Async WebSocket prediction server (port 5001)
+│   │   ├── llm_provider.py         # Shared BaseKeyManager, ErrorClassifier, & retry cascade
 │   │   ├── groq_manager.py         # Multi-key Groq LPU pool + health tracking
 │   │   ├── gemini_manager.py       # Multi-key Gemini fallback manager
-│   │   └── arduino_serial.py       # 10-servo Arduino serial driver + robot_actuator.py ROS2 stub
-│   └── tests/                      # 10 Pytest suites (89 tests)
+│   │   └── arduino_serial.py       # 10-servo Arduino serial driver
+│   └── tests/                      # 8 Pytest suites (72 tests)
 └── src/                            # React 19 UI, hooks, One-Euro filter, canvas overlay, & Node tests
 ```
 
@@ -198,9 +206,9 @@ Set `FLASK_DEBUG=true` for local reloader-disabled Flask debugging on `127.0.0.1
 
 The repository provides a two-container production stack via [docker-compose.yml](docker-compose.yml):
 
-- **[Dockerfile.backend](Dockerfile.backend):** `python:3.11-slim` with OpenCV/MediaPipe system libraries (`libgl1`, `libglib2.0-0`, `libsm6`, `libxext6`), non-root user `appuser` (`uid 1000`), pre-owned `/data` SQLite directory, health check on `http://localhost:5000/api/health`, Waitress WSGI on `:5000`, and automatic background WebSocket listener on `:5001` (`HOST=0.0.0.0`).
-- **[Dockerfile.frontend](Dockerfile.frontend) & [nginx.conf](nginx.conf):** Multi-stage `node:20-alpine` Vite build served by `nginx:alpine` on port `80` (`5173:80` on host), gzip compression, security headers, SPA fallback, and reverse proxies from `/api/` → `backend:5000` and `/ws` → `backend:5001` (`86400s` WS timeout).
-- **[.dockerignore](.dockerignore):** Keeps datasets, `.env` files, virtualenvs, logs, and `*_backup.pt` / `*_backup.pkl` weights out of build contexts.
+- **[Dockerfile.backend](Dockerfile.backend):** `python:3.11-slim` with minimal healthcheck tooling (`curl`), non-root user `appuser` (`uid 1000`), pre-owned `/data` SQLite directory, health check on `http://localhost:5000/api/health`, Waitress WSGI on `:5000`, and automatic background WebSocket listener on `:5001` (`HOST=0.0.0.0`).
+- **[Dockerfile.frontend](Dockerfile.frontend) & [nginx.conf](nginx.conf):** Multi-stage `node:20-alpine` Vite build served by `nginx:alpine` on port `80` (`5173:80` on host) with `depends_on: service_healthy`, immutable cache headers on `/assets/`, gzip compression, security headers, SPA fallback, and reverse proxies from `/api/` → `backend:5000` and `/ws` → `backend:5001` (`86400s` WS timeout).
+- **[.dockerignore](.dockerignore):** Keeps datasets, `.env` files, virtualenvs, test directories, logs, and `*_backup.pt` / `*_backup.pkl` weights out of build contexts.
 
 ```bash
 # Optional: create backend/.env first (container boots safely even without backend/.env)
@@ -221,6 +229,7 @@ Production manifests live under [k8s/](k8s/):
 | [k8s/backend-deployment.yaml](k8s/backend-deployment.yaml) | Backend Pod + PVC + Service | `1` replica (`DB_PATH=/data/signbridge.db`), `fsGroup: 1000` for non-root PVC write access, `1Gi` `ReadWriteOnce` PVC, `/api/health` liveness/readiness probes, `ClusterIP` on `:5000` & `:5001` |
 | [k8s/frontend-deployment.yaml](k8s/frontend-deployment.yaml) | Frontend Pods + Service | `2` Nginx replicas, HTTP `/` probes, `LoadBalancer` Service on port `80` |
 | [k8s/ingress.yaml](k8s/ingress.yaml) | Unified Nginx Ingress | Uses `ingressClassName: nginx`, routes `/` → `signbridge-frontend-service:80`, `/api` → `signbridge-backend-service:5000`, and `/ws` → `signbridge-backend-service:5001` with `3600s` WebSocket timeouts |
+| [k8s/kustomization.yaml](k8s/kustomization.yaml) | Kustomize bundle | Single-command deployment (`kubectl apply -k k8s/`) across all resources |
 
 > **Routing Note:** Expose Kubernetes traffic through [k8s/ingress.yaml](k8s/ingress.yaml) so `/api` and `/ws` resolve directly to `signbridge-backend-service`. Accessing `signbridge-frontend-service` directly via its `LoadBalancer` bypasses Ingress and expects Compose's `backend` hostname in `nginx.conf`.
 
@@ -229,12 +238,8 @@ Production manifests live under [k8s/](k8s/):
 docker build -f Dockerfile.backend -t signbridge-backend:latest .
 docker build -f Dockerfile.frontend -t signbridge-frontend:latest .
 
-# 2. Update k8s/secret.yaml with real keys, then apply
-kubectl apply -f k8s/configmap.yaml
-kubectl apply -f k8s/secret.yaml
-kubectl apply -f k8s/backend-deployment.yaml
-kubectl apply -f k8s/frontend-deployment.yaml
-kubectl apply -f k8s/ingress.yaml
+# 2. Update k8s/secret.yaml with real keys, then apply via Kustomize (or individual files)
+kubectl apply -k k8s/
 ```
 
 ---
@@ -320,7 +325,6 @@ All metrics below are measured directly on the repository's partitioned datasets
 - **Measured Performance (`14,500` balanced train sequences, `1,348` validation sequences):**
   - **Train Accuracy:** `99.9%` (early stopping at epoch `29/35`)
   - **Validation Accuracy:** **`51.11%`** across `58` classes (`NONE` idle/transition class at `1.000` F1; unseen single-video signer shift on `10` classes currently accounts for the validation ceiling until more multi-signer clips are collected).
-  - **Fallback (`isl_word_classifier.pkl`):** Random Forest sequence backup (`23.15%` val accuracy).
 
 ---
 
@@ -328,7 +332,6 @@ All metrics below are measured directly on the repository's partitioned datasets
 
 - **Microcontroller & Servos:** Arduino Mega/Uno controlling `10× TowerPro SG90` micro-servos (`5` fingers × `2` hands) at `9600` baud over USB serial ([arduino_serial.py](backend/services/arduino_serial.py)).
 - **Protocol:** `10`-element servo angle vectors `[L_thumb..L_pinky, R_thumb..R_pinky]` calibrated to `[0°, 180°]`.
-- **Middleware Adapter ([robot_actuator.py](backend/services/robot_actuator.py)):** Abstract `BaseRobotActuator` + `ROS2ActuatorStub` for topic-based industrial arm integration.
 
 ---
 
@@ -336,9 +339,10 @@ All metrics below are measured directly on the repository's partitioned datasets
 
 | Check | Command | Result |
 | :--- | :--- | :--- |
-| **Frontend Lint** | `npm run lint` | **`0` errors** (`2` pre-existing `exhaustive-deps` warnings in `useGestureRecognition.js`) |
+| **Frontend Lint** | `npm run lint` | **`0` errors** (`2` warnings in `useGestureRecognition.js`) |
+| **Frontend Build** | `npm run build` | Production Vite bundle built cleanly |
 | **Frontend Tests** | `npm run test` | **`11/11` passed** (`handTrackingOverlay`, `oneEuroFilter`, `splash`) |
-| **Backend Pytest** | `python -m pytest backend/tests` | **`89/89` passed** across `10` test modules (models, WS, LLM failover, state machine, schema) |
+| **Backend Pytest** | `python -m pytest backend/tests` | **`72/72` passed** across `8` test modules (models, WS, LLM failover, state machine, schema) |
 | **Alphabet Benchmark** | `python backend/benchmark_alphabet_models.py` | **`83.03%` acc / `87.12%` Macro F1 / `14.77 ms` latency** on `4,902` test samples |
 | **Docker Compose** | `docker compose config --quiet` | Validated compose syntax (`backend` + `frontend` + `sqlite_data` volume) |
 

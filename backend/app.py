@@ -44,8 +44,22 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from services.translator_model import TranslatorModel, LandmarkValidationError, validate_landmark_array
 from services.arduino_serial import ArduinoSerial
 from services.word_recognizer import WordRecognizer
-from services.gemini_manager import gemini_manager
-from services.groq_manager import groq_manager
+from services.websocket_server import handle_letter_prediction, handle_word_prediction
+
+
+def _get_gemini_manager():
+    from services.gemini_manager import gemini_manager
+    return gemini_manager
+
+
+def _get_groq_manager():
+    from services.groq_manager import groq_manager
+    return groq_manager
+
+
+def _loaded_manager(module_name: str, attr: str):
+    mod = sys.modules.get(module_name)
+    return getattr(mod, attr, None) if mod is not None else None
 from database.schema import init_db, log_conversation, get_recent_history, clear_conversation_history, log_dataset_session
 from services.gesture_config import (
     NEUTRAL_HOLD_FRAMES, STABILITY_FRAMES_K, CONFIDENCE_THRESHOLD,
@@ -122,21 +136,45 @@ def check_api_key() -> bool:
 
 # ─── Initialize Services ───────────────────────────────────────────────────
 logger.info("Initializing Sign-Bridge API services...")
-translator = TranslatorModel()
-word_recognizer = WordRecognizer()
+translator = TranslatorModel(eager_load=False)
+word_recognizer = WordRecognizer(eager_load=False)
 arduino = ArduinoSerial()
 
-logger.info(f"Translator mode: {translator.mode}")
-logger.info("Services ready.")
+# Start real-time WebSocket prediction server immediately (ws://127.0.0.1:5001),
+# skipping under pytest so test imports don't hijack a running dev server's port 5001.
+if not os.getenv('PYTEST_CURRENT_TEST') and 'pytest' not in sys.modules:
+    try:
+        from services.websocket_server import start_websocket_server
+        ws_port = int(os.getenv('WS_PORT', 5001))
+        ws_host = os.getenv('WS_HOST', os.getenv('HOST', '127.0.0.1'))
+        start_websocket_server(translator, word_recognizer, host=ws_host, port=ws_port, model_lock=model_reload_lock)
+    except Exception as _ws_err:
+        logger.warning(f"WebSocket service initialization failed: {_ws_err}")
 
-# Start real-time WebSocket prediction server (ws://127.0.0.1:5001)
-try:
-    from services.websocket_server import start_websocket_server
-    ws_port = int(os.getenv('WS_PORT', 5001))
-    ws_host = os.getenv('WS_HOST', os.getenv('HOST', '127.0.0.1'))
-    start_websocket_server(translator, word_recognizer, host=ws_host, port=ws_port, model_lock=model_reload_lock)
-except Exception as _ws_err:
-    logger.warning(f"WebSocket service initialization failed: {_ws_err}")
+_warmup_done = False
+_warmup_event = threading.Event()
+
+
+def _warmup_services():
+    """Load heavy ML weights and LLM SDKs in background so HTTP/WS bind in <1s."""
+    global _warmup_done, _cached_health_data, _cached_health_time
+    try:
+        with model_reload_lock:
+            translator._load()
+            word_recognizer._load()
+        _get_groq_manager()
+        _get_gemini_manager()
+        logger.info(f"Services ready (translator={translator.mode}, word_available={word_recognizer.is_available}).")
+    except Exception as _warm_err:
+        logger.warning(f"Background service warmup error: {_warm_err}")
+    finally:
+        _warmup_done = True
+        _warmup_event.set()
+        _cached_health_data = None
+        _cached_health_time = 0.0
+
+
+threading.Thread(target=_warmup_services, daemon=True, name="SignBridge-Warmup").start()
 
 
 def safe_log(**kwargs):
@@ -299,10 +337,11 @@ def generate_llm_response(
     deadline = float(os.getenv("LLM_DEADLINE_S", "4.0"))
 
     # 1. Primary Tier Attempt: Groq LPU Manager
-    if (time.time() - start_time < deadline) and groq_manager.is_available():
+    groq_mgr = _get_groq_manager()
+    if (time.time() - start_time < deadline) and groq_mgr.is_available():
         try:
             remaining = max(0.5, deadline - (time.time() - start_time))
-            groq_res = groq_manager.generate(
+            groq_res = groq_mgr.generate(
                 prompt=prompt,
                 system_instruction=system_instruction,
                 temperature=temperature,
@@ -319,10 +358,11 @@ def generate_llm_response(
             errors.append(f"GroqManager error: {groq_err}")
 
     # 2. Secondary Tier Attempt: Google Gemini Manager
-    if (time.time() - start_time < deadline) and gemini_manager.is_available():
+    gemini_mgr = _get_gemini_manager()
+    if (time.time() - start_time < deadline) and gemini_mgr.is_available():
         try:
             remaining = max(0.5, deadline - (time.time() - start_time))
-            gem_res = gemini_manager.generate(
+            gem_res = gemini_mgr.generate(
                 prompt=prompt,
                 system_instruction=system_instruction,
                 task_type="text",
@@ -721,25 +761,29 @@ _cached_health_time: float = 0.0
 
 @app.route('/api/health', methods=['GET'])
 def health():
-    """Server health check with 5-second caching for high throughput and sub-millisecond response."""
+    """Server health check with 5-second caching once background warmup completes."""
     global _cached_health_data, _cached_health_time
     now = time.time()
-    if _cached_health_data is not None and (now - _cached_health_time < 5.0):
+    if _warmup_done and _cached_health_data is not None and (now - _cached_health_time < 5.0):
         return jsonify(_cached_health_data)
 
+    groq_mgr = _loaded_manager('services.groq_manager', 'groq_manager')
+    gemini_mgr = _loaded_manager('services.gemini_manager', 'gemini_manager')
     data: dict[str, Any] = {
         'status': 'ok',
         'service': 'Sign-Bridge Flask API',
+        'warming_up': not _warmup_done,
         'translator_mode': translator.mode,
         'arduino_connected': arduino.is_connected,
-        'groq_available': groq_manager.is_available(),
-        'groq_health': groq_manager.get_health_status(),
-        'gemini_available': gemini_manager.is_available(),
-        'gemini_health': gemini_manager.get_health_status(),
+        'groq_available': groq_mgr.is_available() if groq_mgr else False,
+        'groq_health': groq_mgr.get_health_status() if groq_mgr else {'service': 'Groq LPU Manager', 'is_available': False, 'warming_up': True},
+        'gemini_available': gemini_mgr.is_available() if gemini_mgr else False,
+        'gemini_health': gemini_mgr.get_health_status() if gemini_mgr else {'service': 'Google Gemini Manager', 'is_available': False, 'warming_up': True},
         'word_recognizer_available': word_recognizer.is_available
     }
-    _cached_health_data = data
-    _cached_health_time = now
+    if _warmup_done:
+        _cached_health_data = data
+        _cached_health_time = now
     return jsonify(data)
 
 
@@ -747,8 +791,8 @@ def health():
 def llm_status():
     """Return real-time status of Groq, Gemini multi-key management, and Local LLM tiers."""
     return jsonify({
-        'groq': groq_manager.get_health_status(),
-        'gemini': gemini_manager.get_health_status(),
+        'groq': _get_groq_manager().get_health_status(),
+        'gemini': _get_gemini_manager().get_health_status(),
         'local_fallback': True
     })
 
@@ -798,12 +842,9 @@ def translate():
             'expected': 'Array of 42 landmark points (each with x,y,z) or flat array of 126 floats.'
         }), 400
 
-    landmarks = data['landmarks']
-
     # Validate landmark array format first (converts 42 dicts to flat array, guards shape & non-finite)
     try:
-        arr_val = validate_landmark_array(landmarks)
-        arr_check = arr_val.flatten()
+        validate_landmark_array(data['landmarks'])
     except LandmarkValidationError as exc:
         return jsonify({
             'letter': '?',
@@ -815,47 +856,24 @@ def translate():
             'all_scores': {}
         }), 400
 
-    # Fast guard: if no hands are visible, idle hand, or neutral gesture
-    if arr_check.size == 0 or not np.any(arr_check != 0) or np.all(np.abs(arr_check) < 1e-4) or is_idle_hand(arr_check):
-        return jsonify({
-            'letter': '?',
-            'confidence': 0.0,
-            'mode': translator.mode,
-            'rejected': True,
-            'rejection_reason': 'idle_or_no_hands',
-            'all_scores': {}
-        })
-    if is_neutral_gesture(arr_check):
-        return jsonify({
-            'letter': '?',
-            'confidence': 0.0,
-            'is_neutral': True,
-            'mode': translator.mode,
-            'rejected': True,
-            'rejection_reason': 'neutral_base_gesture',
-            'all_scores': {}
-        })
-
     try:
-        body_anchors = data.get('body_anchors')
-        result = translator.predict(landmarks, body_anchors=body_anchors)
-
-        conf_raw = result.get('confidence', 0.0)
-        confidence = safe_float(conf_raw, 0.0)
-
-        is_rej = bool(result.get('rejected', False)) or (confidence < CONFIDENCE_THRESHOLD) or (str(result.get('letter', '')) == '?')
-        if is_rej:
-            result['rejected'] = True
-            result['rejection_reason'] = result.get('rejection_reason') or 'low_confidence'
-            result['original_letter'] = result.get('letter', '?')
-            result['letter'] = '?'
-        else:
-            result['rejected'] = False
-
-        return jsonify(result)
+        return jsonify(handle_letter_prediction(translator, data))
     except Exception as e:
         logger.error(f"Translation error: {e}", exc_info=True)
         return jsonify({'error': 'Translation processing error.'}), 500
+
+
+def _validate_frames(frames: Any, min_frames: int, max_frames: int) -> Optional[str]:
+    """Validate a sequence of 126-float landmark frames; returns error string or None."""
+    if not isinstance(frames, list) or not (min_frames <= len(frames) <= max_frames):
+        return f'Invalid frames length: must be a list between {min_frames} and {max_frames} frames.'
+    for idx, frame in enumerate(frames):
+        if not isinstance(frame, list) or len(frame) != 126:
+            return f'Frame {idx} invalid: must have exactly 126 values.'
+        for val in frame:
+            if not isinstance(val, (int, float)) or isinstance(val, bool):
+                return f'Frame {idx} contains non-numeric values.'
+    return None
 
 
 @app.route('/api/translate/batch', methods=['POST'])
@@ -869,15 +887,8 @@ def translate_batch():
         return jsonify({'error': 'Missing "frames" field in request body.'}), 400
 
     frames = data['frames']
-    if not isinstance(frames, list) or len(frames) == 0 or len(frames) > 100:
-        return jsonify({'error': 'Invalid frames length: must be a list of 1 to 100 frames.'}), 400
-
-    for idx, frame in enumerate(frames):
-        if not isinstance(frame, list) or len(frame) != 126:
-            return jsonify({'error': f'Frame {idx} invalid: must have exactly 126 values.'}), 400
-        for val in frame:
-            if not isinstance(val, (int, float)) or isinstance(val, bool):
-                return jsonify({'error': f'Frame {idx} contains non-numeric values.'}), 400
+    if err := _validate_frames(frames, 1, 100):
+        return jsonify({'error': err}), 400
 
     results = []
     sentence_letters = []
@@ -914,26 +925,13 @@ def translate_word():
     Translate a sequence of landmark frames to an ISL word.
     Uses the CNN-BiLSTM temporal word recognizer.
     """
-    if not word_recognizer.is_available:
-        return jsonify({
-            'error': 'Word recognizer is not available. Train the CNN-BiLSTM model first.',
-            'hint': 'Run: cd backend && python train_model_cnn_lstm.py'
-        }), 503
-
     data = request.get_json(silent=True)
     if not isinstance(data, dict) or 'frames' not in data:
         return jsonify({'error': 'Missing "frames" field in request body.'}), 400
 
     frames = data['frames']
-    if not isinstance(frames, list) or not (15 <= len(frames) <= 60):
-        return jsonify({'error': 'Invalid frames length: must be a list between 15 and 60 frames.'}), 400
-
-    for idx, frame in enumerate(frames):
-        if not isinstance(frame, list) or len(frame) != 126:
-            return jsonify({'error': f'Frame {idx} invalid: must have exactly 126 values.'}), 400
-        for val in frame:
-            if not isinstance(val, (int, float)) or isinstance(val, bool):
-                return jsonify({'error': f'Frame {idx} contains non-numeric values.'}), 400
+    if err := _validate_frames(frames, 15, 60):
+        return jsonify({'error': err}), 400
 
     # Fast guard: if no hands are visible across frames (all zeros), do not predict
     arr_check = np.asarray(frames, dtype=np.float32)
@@ -949,24 +947,19 @@ def translate_word():
             'all_scores': {}
         })
 
+    if not _warmup_event.is_set():
+        _warmup_event.wait(timeout=15)
+
+    if not word_recognizer.is_available:
+        return jsonify({
+            'error': 'Word recognizer is not available. Train the CNN-BiLSTM model first.',
+            'hint': 'Run: cd backend && python train_model_cnn_lstm.py'
+        }), 503
+
     try:
-        body_anchors = data.get('body_anchors')
-        result = word_recognizer.predict(frames, body_anchors=body_anchors)
-        if result is None:
+        result = handle_word_prediction(word_recognizer, data)
+        if result.get('rejection_reason') == 'prediction_failed':
             return jsonify({'error': 'Word prediction failed or input invalid.'}), 400
-
-        # Confidence rejection for words
-        conf_raw = result.get('confidence', 0.0)
-        confidence = safe_float(conf_raw, 0.0)
-
-        if confidence < CONFIDENCE_THRESHOLD_WORD or str(result.get('word', '')) == '?':
-            result['rejected'] = True
-            result['rejection_reason'] = 'low_confidence'
-            result['original_word'] = result.get('word', '?')
-            result['word'] = '?'
-        else:
-            result['rejected'] = False
-
         return jsonify(result)
     except Exception as e:
         logger.error(f"Word translation error: {e}", exc_info=True)
@@ -1056,15 +1049,8 @@ def collect_data():
         return jsonify({'error': 'Invalid session_id: only alphanumeric characters, dashes, and underscores allowed.'}), 400
 
     frames = data['frames']
-    if not isinstance(frames, list) or len(frames) == 0 or len(frames) > 600:
-        return jsonify({'error': 'Frames must be a non-empty list of at most 600 frames.'}), 400
-
-    for idx, frame in enumerate(frames):
-        if not isinstance(frame, list) or len(frame) != 126:
-            return jsonify({'error': f'Frame {idx} invalid: must have exactly 126 coordinates.'}), 400
-        for val in frame:
-            if not isinstance(val, (int, float)) or isinstance(val, bool):
-                return jsonify({'error': f'Frame {idx} coordinates must be numeric floats.'}), 400
+    if err := _validate_frames(frames, 1, 600):
+        return jsonify({'error': err}), 400
 
     dataset_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'dataset_collected', letter)
     os.makedirs(dataset_dir, exist_ok=True)
@@ -1213,11 +1199,8 @@ def robot_sign_letter():
         return jsonify({'error': 'Missing "letter" field.'}), 400
 
     raw_letter = data.get('letter')
-    if not isinstance(raw_letter, str) or len(raw_letter) != 1:
-        return jsonify({'error': 'letter must be a single A-Z or 0-9 character.'}), 400
-
-    letter = raw_letter.upper()
-    if not re.match(r'^[A-Z0-9]$', letter):
+    letter = raw_letter.upper() if isinstance(raw_letter, str) else ''
+    if not re.fullmatch(r'[A-Z0-9]', letter):
         return jsonify({'error': 'letter must be a single A-Z or 0-9 character.'}), 400
 
     hold = clamp_float(data.get('hold_time'), 0.2, 5.0, 1.5)

@@ -1,5 +1,4 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
 import { Trash2, Bot, User, ChevronDown, Keyboard, Send, BookOpen, Eye, EyeOff, Mic, MicOff } from 'lucide-react';
 const GestureReferenceSheet = React.lazy(() =>
   import('./GestureReferenceSheet').then(m => ({ default: m.GestureReferenceSheet }))
@@ -160,50 +159,45 @@ export const RobotPanel = React.memo(({
           )}
         </div>
         <div className="chat-header-actions" onClick={e => e.stopPropagation()}>
-          <AnimatePresence mode="wait">
-            {showActions && (
-              <motion.div
-                key="header-action-buttons"
-                initial={{ opacity: 0, x: 10 }}
-                animate={{ opacity: 1, x: 0 }}
-                exit={{ opacity: 0, x: 10 }}
-                transition={{ duration: 0.15 }}
-                style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}
+          {showActions && (
+            <div
+              key="header-action-buttons"
+              className="sb-fade-in"
+              style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}
+            >
+              <button
+                className={`chat-action-btn ${isSheetOpen ? 'is-active-toggle' : ''}`}
+                onClick={() => setIsSheetOpen(prev => !prev)}
+                title={isSheetOpen ? 'Hide Gesture Guide' : 'Learn Gestures'}
               >
+                <BookOpen size={15} />
+              </button>
+              <button
+                className={`chat-action-btn ${showKeyboard ? 'is-active-toggle' : ''}`}
+                onClick={() => setShowKeyboard(prev => !prev)}
+                title={showKeyboard ? 'Hide Input' : 'Type Message'}
+              >
+                <Keyboard size={15} />
+              </button>
+              <button
+                className={`chat-action-btn ${isListening ? 'is-active-toggle' : ''}`}
+                onClick={toggleSpeechRecognition}
+                title={isListening ? 'Stop listening' : 'Voice Input (Speak to Sign)'}
+                style={isListening ? { color: '#ef4444', borderColor: 'rgba(239, 68, 68, 0.4)', background: 'rgba(239, 68, 68, 0.12)' } : {}}
+              >
+                {isListening ? <MicOff size={15} /> : <Mic size={15} />}
+              </button>
+              {onClear && (
                 <button
-                  className={`chat-action-btn ${isSheetOpen ? 'is-active-toggle' : ''}`}
-                  onClick={() => setIsSheetOpen(prev => !prev)}
-                  title={isSheetOpen ? 'Hide Gesture Guide' : 'Learn Gestures'}
+                  className="chat-action-btn"
+                  onClick={onClear}
+                  title="Clear Chat History"
                 >
-                  <BookOpen size={15} />
+                  <Trash2 size={15} />
                 </button>
-                <button
-                  className={`chat-action-btn ${showKeyboard ? 'is-active-toggle' : ''}`}
-                  onClick={() => setShowKeyboard(prev => !prev)}
-                  title={showKeyboard ? 'Hide Input' : 'Type Message'}
-                >
-                  <Keyboard size={15} />
-                </button>
-                <button
-                  className={`chat-action-btn ${isListening ? 'is-active-toggle' : ''}`}
-                  onClick={toggleSpeechRecognition}
-                  title={isListening ? 'Stop listening' : 'Voice Input (Speak to Sign)'}
-                  style={isListening ? { color: '#ef4444', borderColor: 'rgba(239, 68, 68, 0.4)', background: 'rgba(239, 68, 68, 0.12)' } : {}}
-                >
-                  {isListening ? <MicOff size={15} /> : <Mic size={15} />}
-                </button>
-                {onClear && (
-                  <button
-                    className="chat-action-btn"
-                    onClick={onClear}
-                    title="Clear Chat History"
-                  >
-                    <Trash2 size={15} />
-                  </button>
-                )}
-              </motion.div>
-            )}
-          </AnimatePresence>
+              )}
+            </div>
+          )}
 
           {/* Single Toggle Button to Hide / Unhide All Action Buttons */}
           <button
@@ -228,10 +222,8 @@ export const RobotPanel = React.memo(({
           onClick={e => e.stopPropagation()}
         >
           {messages.length === 0 && !isStreaming && (
-            <motion.div 
-              initial={{ opacity: 0, y: 6 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.25 }}
+            <div
+              className="sb-fade-up"
               style={{
                 display: 'flex',
                 flexDirection: 'column',
@@ -298,37 +290,15 @@ export const RobotPanel = React.memo(({
                 ].map((chip, idx) => (
                   <button
                     key={idx}
+                    type="button"
+                    className="suggestion-chip"
                     onClick={() => onSendMessage && onSendMessage(chip.text, 'human')}
-                    style={{
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      padding: '0.35rem 0.75rem',
-                      fontSize: '0.76rem',
-                      fontWeight: 500,
-                      color: 'var(--text-espresso)',
-                      background: 'var(--ui-white, #FFFFFF)',
-                      border: '1px solid var(--accent-camel, #C8AD93)',
-                      borderRadius: '9999px',
-                      cursor: 'pointer',
-                      transition: 'all 0.15s ease',
-                      boxShadow: '0 1px 3px rgba(45, 42, 38, 0.03)'
-                    }}
-                    onMouseEnter={e => {
-                      e.currentTarget.style.background = 'var(--accent-sage, #6E7F6B)';
-                      e.currentTarget.style.color = 'var(--ui-white, #FFFFFF)';
-                      e.currentTarget.style.borderColor = 'var(--accent-sage, #6E7F6B)';
-                    }}
-                    onMouseLeave={e => {
-                      e.currentTarget.style.background = 'var(--ui-white, #FFFFFF)';
-                      e.currentTarget.style.color = 'var(--text-espresso)';
-                      e.currentTarget.style.borderColor = 'var(--accent-camel, #C8AD93)';
-                    }}
                   >
                     {chip.label}
                   </button>
                 ))}
               </div>
-            </motion.div>
+            </div>
           )}
 
           {messages
@@ -376,44 +346,36 @@ export const RobotPanel = React.memo(({
           <div className="letter-tiles-wrapper" onClick={e => e.stopPropagation()}>
             <div className="tiles-label">FINGERSPELLING LANDMARKS:</div>
             <div className="letter-tiles-row">
-              <AnimatePresence mode="wait">
-                {currentWord.split('').map((char, idx) => {
-                  const lastSpace = (streamingText || '').lastIndexOf(' ');
-                  const activeWordPrefix = lastSpace >= 0 ? (streamingText || '').slice(lastSpace + 1) : (streamingText || '');
-                  const activeCharIdx = Math.max(0, activeWordPrefix.length - 1);
-                  const isCurrentTile = idx === activeCharIdx;
-                  return (
-                    <motion.div
-                      key={`${currentWord}-${char}-${idx}`}
-                      initial={{ opacity: 0, scale: 0.8 }}
-                      animate={{ opacity: 1, scale: 1 }}
-                      transition={{ duration: 0.15, delay: idx * 0.02 }}
-                      className={`letter-tile ${isCurrentTile ? 'active-letter' : ''}`}
-                    >
-                      {char.toUpperCase()}
-                    </motion.div>
-                  );
-                })}
-              </AnimatePresence>
+              {currentWord.split('').map((char, idx) => {
+                const lastSpace = (streamingText || '').lastIndexOf(' ');
+                const activeWordPrefix = lastSpace >= 0 ? (streamingText || '').slice(lastSpace + 1) : (streamingText || '');
+                const activeCharIdx = Math.max(0, activeWordPrefix.length - 1);
+                const isCurrentTile = idx === activeCharIdx;
+                return (
+                  <div
+                    key={`${currentWord}-${char}-${idx}`}
+                    style={{ animationDelay: `${idx * 20}ms` }}
+                    className={`letter-tile sb-pop-in ${isCurrentTile ? 'active-letter' : ''}`}
+                  >
+                    {char.toUpperCase()}
+                  </div>
+                );
+              })}
             </div>
           </div>
         )}
 
         {/* Modern Rounded Pill Keyboard Input Bar */}
-        <AnimatePresence>
-          {showKeyboard && (
-            <motion.div
-              initial={{ opacity: 0, y: 10, scale: 0.98 }}
-              animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={{ opacity: 0, y: 10, scale: 0.98 }}
-              transition={{ duration: 0.2 }}
-              style={{
-                zIndex: 25,
-                marginTop: '0.5rem',
-                width: '100%'
-              }}
-              onClick={e => e.stopPropagation()}
-            >
+        {showKeyboard && (
+          <div
+            className="sb-fade-up"
+            style={{
+              zIndex: 25,
+              marginTop: '0.5rem',
+              width: '100%'
+            }}
+            onClick={e => e.stopPropagation()}
+          >
               <form 
                 onSubmit={handleSend}
                 style={{
@@ -449,19 +411,7 @@ export const RobotPanel = React.memo(({
                   type="button"
                   onClick={toggleSpeechRecognition}
                   title={isListening ? 'Stop listening' : 'Voice input'}
-                  style={{
-                    background: isListening ? '#ef4444' : 'transparent',
-                    color: isListening ? '#fff' : 'var(--text-muted, #6A6A67)',
-                    border: 'none',
-                    borderRadius: '50%',
-                    width: '32px',
-                    height: '32px',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    cursor: 'pointer',
-                    transition: 'all 0.15s ease'
-                  }}
+                  className={`pill-voice-btn ${isListening ? 'is-listening' : ''}`}
                 >
                   {isListening ? <MicOff size={15} /> : <Mic size={15} />}
                 </button>
@@ -469,36 +419,13 @@ export const RobotPanel = React.memo(({
                   type="submit" 
                   title="Send message"
                   disabled={!inputVal.trim()}
-                  style={{
-                    width: '36px',
-                    height: '36px',
-                    borderRadius: '50%',
-                    background: inputVal.trim() 
-                      ? 'linear-gradient(135deg, #818cf8, #6366f1)' 
-                      : 'linear-gradient(135deg, #a5b4fc, #818cf8)',
-                    color: '#FFFFFF',
-                    border: 'none',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    cursor: inputVal.trim() ? 'pointer' : 'default',
-                    opacity: inputVal.trim() ? 1 : 0.85,
-                    boxShadow: '0 4px 12px rgba(99, 102, 241, 0.35)',
-                    transition: 'transform 0.15s ease, opacity 0.15s ease'
-                  }}
-                  onMouseEnter={e => {
-                    if (inputVal.trim()) e.currentTarget.style.transform = 'scale(1.06)';
-                  }}
-                  onMouseLeave={e => {
-                    e.currentTarget.style.transform = 'scale(1)';
-                  }}
+                  className="pill-send-btn"
                 >
                   <Send size={15} style={{ transform: 'translateX(1px)' }} />
                 </button>
               </form>
-            </motion.div>
-          )}
-        </AnimatePresence>
+            </div>
+        )}
       </div>
 
       {/* Embedded In-Card Gesture Reference Panel (Splits Right Panel into top/bottom half) */}

@@ -1,5 +1,4 @@
-import React, { useState, useMemo } from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
+import React, { useState, useMemo, useEffect, useCallback } from 'react';
 import {
   Search,
   X,
@@ -35,6 +34,27 @@ export const GestureReferenceSheet = ({
   const [favorites, setFavorites] = useState(['alpha-A', 'word-hello', 'sent-howareyou']);
   const [selectedGesture, setSelectedGesture] = useState(null);
   const [isPlayingDemo, setIsPlayingDemo] = useState(false);
+  const [isClosing, setIsClosing] = useState(false);
+
+  const handleClose = useCallback(() => {
+    if (isClosing) return;
+    setIsClosing(true);
+    setTimeout(() => {
+      setIsClosing(false);
+      onClose?.();
+    }, 180);
+  }, [isClosing, onClose]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (e) => {
+      if (e.key !== 'Escape') return;
+      if (selectedGesture) setSelectedGesture(null);
+      else handleClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isOpen, selectedGesture, handleClose]);
 
   // Toggle favorite helper
   const toggleFavorite = (id, e) => {
@@ -74,16 +94,12 @@ export const GestureReferenceSheet = ({
   if (!isOpen) return null;
 
   return (
-    <AnimatePresence>
-      <div className={`sheet-backdrop ${isEmbedded ? 'in-panel-backdrop' : ''}`} onClick={onClose}>
-        <motion.div
-          initial={{ y: '100%' }}
-          animate={{ y: 0 }}
-          exit={{ y: '100%' }}
-          transition={{ type: 'spring', damping: 28, stiffness: 280 }}
-          className={`bottom-sheet-container ${isEmbedded ? 'in-panel-sheet' : ''}`}
-          onClick={e => e.stopPropagation()}
-        >
+    <>
+    <div className={`sheet-backdrop ${isEmbedded ? 'in-panel-backdrop' : ''} ${isClosing ? 'is-closing' : ''}`} onClick={handleClose}>
+      <div
+        className={`bottom-sheet-container sb-slide-up ${isEmbedded ? 'in-panel-sheet' : ''} ${isClosing ? 'is-closing' : ''}`}
+        onClick={e => e.stopPropagation()}
+      >
           {/* Drag Handle Bar */}
           <div className="sheet-drag-bar-wrapper">
             <div className="sheet-drag-handle" />
@@ -112,7 +128,7 @@ export const GestureReferenceSheet = ({
                 <span>ISL Videos</span>
                 <ExternalLink size={11} />
               </a>
-              <button className="sheet-close-btn" onClick={onClose} title="Close Panel">
+              <button className="sheet-close-btn" onClick={handleClose} title="Close Panel">
                 <X size={18} />
               </button>
             </div>
@@ -316,17 +332,14 @@ export const GestureReferenceSheet = ({
               </div>
             )}
           </div>
-        </motion.div>
+        </div>
       </div>
 
       {/* ENLARGED GESTURE DETAIL MODAL */}
       {selectedGesture && (
         <div className="gesture-modal-backdrop" onClick={() => setSelectedGesture(null)}>
-          <motion.div
-            initial={{ opacity: 0, scale: 0.9 }}
-            animate={{ opacity: 1, scale: 1 }}
-            exit={{ opacity: 0, scale: 0.9 }}
-            className="gesture-modal-box"
+          <div
+            className="gesture-modal-box sb-pop-in"
             onClick={e => e.stopPropagation()}
           >
             <div className="modal-header">
@@ -436,9 +449,9 @@ export const GestureReferenceSheet = ({
                 </button>
               )}
             </div>
-          </motion.div>
+          </div>
         </div>
       )}
-    </AnimatePresence>
+    </>
   );
 };

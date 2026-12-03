@@ -54,7 +54,7 @@ const STATES = {
 
 const WORD_SEQUENCE_LENGTH = 30;
 
-export function isSingleFingerExtended(pts, tipIdx, pipIdx, mcpIdx) {
+function isSingleFingerExtended(pts, tipIdx, pipIdx, mcpIdx) {
   const wx = pts[0], wy = pts[1];
   const tx = pts[tipIdx * 3], ty = pts[tipIdx * 3 + 1];
   const px = pts[pipIdx * 3], py = pts[pipIdx * 3 + 1];
@@ -68,7 +68,7 @@ export function isSingleFingerExtended(pts, tipIdx, pipIdx, mcpIdx) {
   return (dTipW > 1.15 * dPipW) && (dTipM > dPipM);
 }
 
-export function isThumbExtended(pts) {
+function isThumbExtended(pts) {
   const wx = pts[0], wy = pts[1];
   const tx = pts[4 * 3], ty = pts[4 * 3 + 1];
   const mx = pts[2 * 3], my = pts[2 * 3 + 1];
@@ -81,7 +81,7 @@ export function isThumbExtended(pts) {
   return (dTipW > 1.10 * dMcpW) && (dTipIdx > 0.04);
 }
 
-export function isPalmFacingCamera(pts) {
+function isPalmFacingCamera(pts) {
   const wx = pts[0], wy = pts[1];
   const ix = pts[5 * 3], iy = pts[5 * 3 + 1];
   const px = pts[17 * 3], py = pts[17 * 3 + 1];
@@ -94,7 +94,7 @@ export function isPalmFacingCamera(pts) {
   return palmWidth > 0.030 && Math.abs(crossZ) > 0.0008;
 }
 
-export function isNeutralGesture(landmarks) {
+function isNeutralGesture(landmarks) {
   if (!landmarks || landmarks.length < 126) return false;
   const leftHand = landmarks.slice(0, 63);
   const rightHand = landmarks.slice(63, 126);
@@ -114,7 +114,7 @@ export function isNeutralGesture(landmarks) {
   return true;
 }
 
-export function computeLandmarkMotion(curr, prev) {
+function computeLandmarkMotion(curr, prev) {
   if (!curr || !prev || curr.length < 126 || prev.length < 126) return 0;
   let sum = 0;
   let count = 0;
@@ -154,7 +154,7 @@ class LatencyProfiler {
 }
 
 let audioContextInstance = null;
-export function playLockFeedback() {
+function playLockFeedback() {
   try {
     if (typeof window !== 'undefined' && 'navigator' in window && typeof navigator.vibrate === 'function') {
       navigator.vibrate(15);
@@ -185,7 +185,7 @@ export function playLockFeedback() {
   }
 }
 
-export function isIdleHand(landmarks) {
+function isIdleHand(landmarks) {
   if (!landmarks || landmarks.length < 126) return true;
   let activeHands = 0;
   for (let h = 0; h < 2; h++) {
@@ -285,7 +285,7 @@ export function useGestureRecognition({ enabled = false, initialMode = 'letter',
   ]);
 
   // Inactivity / Hand-Drop Auto-Send states (5-second countdown timer)
-  const [autoSendEnabled, setAutoSendEnabled] = useState(true);
+  const [autoSendEnabled, setAutoSendEnabled] = useState(false);
   const [autoSendTimeoutMs, setAutoSendTimeoutMs] = useState(5000);
   const [inactivityCountdown, setInactivityCountdown] = useState(null);
   const [isAutoSending, setIsAutoSending] = useState(false);
@@ -616,10 +616,23 @@ export function useGestureRecognition({ enabled = false, initialMode = 'letter',
   useEffect(() => {
     let ws = null;
     let reconnectTimeout = null;
+    let reconnectAttempt = 0;
     let isCancelled = false;
+
+    const scheduleReconnect = () => {
+      if (isCancelled) return;
+      // Exponential backoff (1s -> 2s -> 4s -> 8s -> max 15s) avoids tight proxy-error bursts while backend boots
+      const delayMs = Math.min(15000, 1000 * (2 ** Math.min(reconnectAttempt, 4)));
+      reconnectAttempt += 1;
+      reconnectTimeout = setTimeout(connect, delayMs);
+    };
 
     function connect() {
       if (isCancelled) return;
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+        reconnectTimeout = setTimeout(connect, 5000);
+        return;
+      }
       try {
         const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
         // Connect via same-origin /ws (handled by Vite proxy in dev, Nginx in Docker/k8s)
@@ -629,6 +642,10 @@ export function useGestureRecognition({ enabled = false, initialMode = 'letter',
 
         ws = new WebSocket(wsUrl);
         wsRef.current = ws;
+
+        ws.onopen = () => {
+          reconnectAttempt = 0;
+        };
 
         ws.onmessage = (event) => {
           try {
@@ -648,18 +665,14 @@ export function useGestureRecognition({ enabled = false, initialMode = 'letter',
           if (wsRef.current === ws) {
             wsRef.current = null;
           }
-          if (!isCancelled) {
-            reconnectTimeout = setTimeout(connect, 2000);
-          }
+          scheduleReconnect();
         };
 
         ws.onerror = () => {
           try { ws.close(); } catch {}
         };
       } catch {
-        if (!isCancelled) {
-          reconnectTimeout = setTimeout(connect, 3000);
-        }
+        scheduleReconnect();
       }
     }
 
@@ -723,6 +736,18 @@ export function useGestureRecognition({ enabled = false, initialMode = 'letter',
     }
   }, []);
 
+  const resetCooldownState = useCallback((resetRelease = false) => {
+    const nextState = GESTURE_CONFIG.REQUIRE_NEUTRAL_BETWEEN_SIGNS ? GESTURE_STATES.NEUTRAL : GESTURE_STATES.ARMED;
+    gestureStateRef.current = nextState;
+    setGestureState(nextState);
+    lockedSignRef.current = null;
+    setLockedSign(null);
+    steadyProgressRef.current = 0;
+    setSteadyProgress(0);
+    steadyDurationMsRef.current = 0;
+    if (resetRelease) releaseFramesRef.current = GESTURE_CONFIG.RELEASE_FRAMES;
+  }, []);
+
   /**
    * Process a frame of 126 landmark floats from MediaPipe Holistic (with upper-body anchors).
    */
@@ -762,15 +787,7 @@ export function useGestureRecognition({ enabled = false, initialMode = 'letter',
 
       // In COOLDOWN state: if hand lost for HAND_LOST_FRAMES, immediately re-arm!
       if (gestureStateRef.current === GESTURE_STATES.COOLDOWN && handsMissingCountRef.current >= GESTURE_CONFIG.HAND_LOST_FRAMES) {
-        const nextState = GESTURE_CONFIG.REQUIRE_NEUTRAL_BETWEEN_SIGNS ? GESTURE_STATES.NEUTRAL : GESTURE_STATES.ARMED;
-        gestureStateRef.current = nextState;
-        setGestureState(nextState);
-        lockedSignRef.current = null;
-        setLockedSign(null);
-        steadyProgressRef.current = 0;
-        setSteadyProgress(0);
-        steadyDurationMsRef.current = 0;
-        releaseFramesRef.current = GESTURE_CONFIG.RELEASE_FRAMES;
+        resetCooldownState(true);
       }
 
       // Grace period: retain state/buffer during momentary tracking flicker in both Letter and Word modes
@@ -821,50 +838,24 @@ export function useGestureRecognition({ enabled = false, initialMode = 'letter',
 
       // Failsafe: never stay locked longer than MAX_COOLDOWN_MS
       if (elapsed >= GESTURE_CONFIG.MAX_COOLDOWN_MS) {
-        const nextState = GESTURE_CONFIG.REQUIRE_NEUTRAL_BETWEEN_SIGNS ? GESTURE_STATES.NEUTRAL : GESTURE_STATES.ARMED;
-        gestureStateRef.current = nextState;
-        setGestureState(nextState);
-        lockedSignRef.current = null;
-        setLockedSign(null);
-        steadyDurationMsRef.current = 0;
+        resetCooldownState();
+      } else if (elapsed >= GESTURE_CONFIG.MIN_LOCK_MS) {
+        if (releaseFramesRef.current >= GESTURE_CONFIG.RELEASE_FRAMES && isReleasing) {
+          resetCooldownState();
+        } else {
+          if (motion <= GESTURE_CONFIG.STEADY_MOTION_THRESHOLD) {
+            steadyDurationMsRef.current += dt;
+          } else {
+            steadyDurationMsRef.current = Math.max(0, steadyDurationMsRef.current - 20);
+          }
+          const prog = Math.min(1.0, steadyDurationMsRef.current / GESTURE_CONFIG.STEADY_MS);
+          steadyProgressRef.current = prog;
+          setSteadyProgress(prog);
+          if (prog >= 1.0) resetCooldownState();
+        }
+      } else {
         steadyProgressRef.current = 0;
         setSteadyProgress(0);
-      } else {
-        if (elapsed >= GESTURE_CONFIG.MIN_LOCK_MS) {
-          if (releaseFramesRef.current >= GESTURE_CONFIG.RELEASE_FRAMES && isReleasing) {
-            const nextState = GESTURE_CONFIG.REQUIRE_NEUTRAL_BETWEEN_SIGNS ? GESTURE_STATES.NEUTRAL : GESTURE_STATES.ARMED;
-            gestureStateRef.current = nextState;
-            setGestureState(nextState);
-            lockedSignRef.current = null;
-            setLockedSign(null);
-            steadyDurationMsRef.current = 0;
-            steadyProgressRef.current = 0;
-            setSteadyProgress(0);
-          } else {
-            if (motion <= GESTURE_CONFIG.STEADY_MOTION_THRESHOLD) {
-              steadyDurationMsRef.current += dt;
-            } else {
-              steadyDurationMsRef.current = Math.max(0, steadyDurationMsRef.current - 20);
-            }
-            const prog = Math.min(1.0, steadyDurationMsRef.current / GESTURE_CONFIG.STEADY_MS);
-            steadyProgressRef.current = prog;
-            setSteadyProgress(prog);
-
-            if (prog >= 1.0) {
-              const nextState = GESTURE_CONFIG.REQUIRE_NEUTRAL_BETWEEN_SIGNS ? GESTURE_STATES.NEUTRAL : GESTURE_STATES.ARMED;
-              gestureStateRef.current = nextState;
-              setGestureState(nextState);
-              lockedSignRef.current = null;
-              setLockedSign(null);
-              steadyDurationMsRef.current = 0;
-              steadyProgressRef.current = 0;
-              setSteadyProgress(0);
-            }
-          }
-        } else {
-          steadyProgressRef.current = 0;
-          setSteadyProgress(0);
-        }
       }
     }
     // 2. NEUTRAL state transition (holding two open palms to re-arm)
@@ -1339,31 +1330,22 @@ export function useGestureRecognition({ enabled = false, initialMode = 'letter',
   }, [enabled, recognitionMode, cancelInactivityCountdown, startOrResetInactivityTimer, handleHandsDropped, clearAutoSpaceTimer, setSentenceBufferSync]);
 
   // Sentence buffer actions
-  const undoLetter = useCallback(() => {
+  const applyBufferEdit = useCallback((transform) => {
     setSentenceBufferSync(prev => {
-      const trimmed = prev.trimEnd();
-      const lastSpaceIdx = trimmed.lastIndexOf(' ');
-      const next = lastSpaceIdx !== -1 ? trimmed.substring(0, lastSpaceIdx + 1) : prev.slice(0, -1);
-      if (!next.trim()) {
-        cancelInactivityCountdown();
-      } else {
-        startOrResetInactivityTimer(true);
-      }
+      const next = transform(prev);
+      if (!next.trim()) cancelInactivityCountdown();
+      else startOrResetInactivityTimer(true);
       return next;
     });
   }, [setSentenceBufferSync, cancelInactivityCountdown, startOrResetInactivityTimer]);
 
-  const deleteLetter = useCallback(() => {
-    setSentenceBufferSync(prev => {
-      const next = prev.slice(0, -1);
-      if (!next.trim()) {
-        cancelInactivityCountdown();
-      } else {
-        startOrResetInactivityTimer(true);
-      }
-      return next;
-    });
-  }, [setSentenceBufferSync, cancelInactivityCountdown, startOrResetInactivityTimer]);
+  const undoLetter = useCallback(() => applyBufferEdit((prev) => {
+    const trimmed = prev.trimEnd();
+    const lastSpaceIdx = trimmed.lastIndexOf(' ');
+    return lastSpaceIdx !== -1 ? trimmed.substring(0, lastSpaceIdx + 1) : prev.slice(0, -1);
+  }), [applyBufferEdit]);
+
+  const deleteLetter = useCallback(() => applyBufferEdit((prev) => prev.slice(0, -1)), [applyBufferEdit]);
 
   const clearBuffer = useCallback(() => {
     clearAutoSpaceTimer();
@@ -1381,15 +1363,6 @@ export function useGestureRecognition({ enabled = false, initialMode = 'letter',
     setSentenceBufferSync(prev => (prev.endsWith(' ') ? prev : prev + ' '));
   }, [setSentenceBufferSync]);
 
-  const updateSentence = useCallback((newText) => {
-    setSentenceBufferSync(newText);
-    if (!newText.trim()) {
-      cancelInactivityCountdown();
-    } else {
-      startOrResetInactivityTimer(true);
-    }
-  }, [setSentenceBufferSync, cancelInactivityCountdown, startOrResetInactivityTimer]);
-
   const refineSentence = useCallback(async () => {
     const rawText = sentenceBufferRef.current.trim();
     if (!rawText) return null;
@@ -1406,14 +1379,6 @@ export function useGestureRecognition({ enabled = false, initialMode = 'letter',
     }
     return null;
   }, [setSentenceBufferSync, startOrResetInactivityTimer, requestRefinedSentence]);
-
-  const commitSentence = useCallback(() => {
-    const text = sentenceBufferRef.current.trim();
-    cancelInactivityCountdown();
-    setSentenceBufferSync('');
-    ambiguousSignsRef.current = [];
-    return text;
-  }, [cancelInactivityCountdown, setSentenceBufferSync]);
 
   const sendSentence = useCallback(async () => {
     const rawText = sentenceBufferRef.current.trim();
@@ -1486,7 +1451,6 @@ export function useGestureRecognition({ enabled = false, initialMode = 'letter',
     autoSendTimeoutMs,
     setAutoSendTimeoutMs,
     inactivityCountdown,
-    lastAutoSpoken: null,
     isAutoSending,
 
     // Actions
@@ -1495,9 +1459,7 @@ export function useGestureRecognition({ enabled = false, initialMode = 'letter',
     deleteLetter,
     clearBuffer,
     addSpace,
-    updateSentence,
     refineSentence,
-    commitSentence,
     sendSentence,
     triggerAutoSend,
     cancelInactivityCountdown,

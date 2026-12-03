@@ -1,0 +1,915 @@
+/* ═══════════════════════════════════════════════════════════════════════════
+   SignBridge Locked-60fps Splash (Strict Transform + Opacity Compositor Only)
+   Zero animated filter/blur/clip-path/shadow/layout. <= 12 compositor layers.
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+.sb-splash-root {
+  --splash-duration: 4000ms;
+  --sb-ease-enter: cubic-bezier(0.22, 1, 0.36, 1);
+  --sb-ease-zoom: cubic-bezier(0.65, 0, 0.35, 1);
+
+  --sb-dolly-dur: calc(var(--splash-duration) * 0.70);
+  --sb-reveal-offset: calc(var(--splash-duration) * 0.05);
+  --sb-stagger: calc(var(--splash-duration) * 0.036);
+  --sb-letter-dur: calc(var(--splash-duration) * 0.105);
+  --sb-ghost-delay: calc(var(--splash-duration) * 0.01125);
+  --sb-ripple-dur: calc(var(--splash-duration) * 0.0875);
+  --sb-highlight-dur: calc(var(--splash-duration) * 0.075);
+
+  --sb-hold-delay: calc(var(--splash-duration) * 0.475);
+  --sb-settle-delay: calc(var(--splash-duration) * 0.45);
+  --sb-settle-dur: calc(var(--splash-duration) * 0.075);
+  --sb-sweep1-delay: calc(var(--splash-duration) * 0.4875);
+  --sb-sweep1-dur: calc(var(--splash-duration) * 0.10);
+  --sb-underline-delay: calc(var(--splash-duration) * 0.4875);
+  --sb-underline-dur: calc(var(--splash-duration) * 0.075);
+  --sb-dot-delay: calc(var(--splash-duration) * 0.55);
+  --sb-dot-dur: calc(var(--splash-duration) * 0.125);
+  --sb-depth-delay: calc(var(--splash-duration) * 0.475);
+  --sb-depth-dur: calc(var(--splash-duration) * 0.225);
+
+  --sb-antic-delay: calc(var(--splash-duration) * 0.6875);
+  --sb-antic-dur: calc(var(--splash-duration) * 0.03125);
+  --sb-zoom-delay: calc(var(--splash-duration) * 0.71875);
+  --sb-zoom-dur: calc(var(--splash-duration) * 0.21875);
+  --sb-word-fade-delay: calc(var(--splash-duration) * 0.84);
+  --sb-word-fade-dur: calc(var(--splash-duration) * 0.12);
+  --sb-fade-delay: calc(var(--splash-duration) * 0.85);
+  --sb-fade-dur: calc(var(--splash-duration) * 0.15);
+
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  height: 100dvh;
+  contain: strict;
+  background: linear-gradient(180deg, #F6EEE4 0%, #EFE3D5 100%);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  z-index: 999999;
+  padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
+  box-sizing: border-box;
+  will-change: opacity;
+}
+
+.sb-splash-root.is-waiting * {
+  animation-play-state: paused !important;
+}
+
+.sb-splash-root.is-active {
+  animation: sbOverlayDissolve var(--sb-fade-dur) ease-out var(--sb-fade-delay) forwards;
+}
+
+.sb-splash-root.is-reduced {
+  animation: sbReducedOverlay var(--splash-duration) ease-in-out forwards;
+}
+
+.sb-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* ═══ Background Layer (Containment + Pre-softened Radial Blobs + 3 Bubble Groups) ═══ */
+.sb-bg-layer {
+  position: absolute;
+  inset: 0;
+  contain: layout paint style;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.sb-blob {
+  position: absolute;
+  border-radius: 50%;
+  pointer-events: none;
+}
+
+.sb-blob-sage {
+  top: -14%;
+  left: -10%;
+  width: clamp(320px, 52vw, 720px);
+  aspect-ratio: 1;
+  background: radial-gradient(circle, rgba(111, 138, 104, 0.10) 0%, rgba(111, 138, 104, 0.04) 42%, transparent 72%);
+  animation: sbBlobDriftA 12s ease-in-out infinite alternate;
+}
+
+.sb-blob-tan {
+  bottom: -18%;
+  right: -8%;
+  width: clamp(340px, 56vw, 760px);
+  aspect-ratio: 1;
+  background: radial-gradient(circle, rgba(207, 164, 123, 0.12) 0%, rgba(207, 164, 123, 0.05) 44%, transparent 72%);
+  animation: sbBlobDriftB 13.5s ease-in-out infinite alternate;
+}
+
+.sb-blob-white {
+  top: 22%;
+  left: 28%;
+  width: clamp(280px, 44vw, 620px);
+  aspect-ratio: 1;
+  background: radial-gradient(circle, rgba(255, 255, 255, 0.25) 0%, rgba(255, 255, 255, 0.08) 45%, transparent 72%);
+  animation: sbBlobDriftC 10.5s ease-in-out infinite alternate;
+}
+
+/* Promote 3 bubble groups cleanly rather than per-bubble layers */
+.sb-bubble-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.sb-bubble-layer-0 { animation: sbBubbleGroupA 10s linear infinite; }
+.sb-bubble-layer-1 { animation: sbBubbleGroupB 12s linear -3s infinite; }
+.sb-bubble-layer-2 { animation: sbBubbleGroupC 9s linear -1.5s infinite; }
+
+.sb-bubble {
+  position: absolute;
+  border-radius: 50%;
+  border: 1px solid rgba(207, 164, 123, 0.45);
+}
+
+.sb-vignette {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: radial-gradient(ellipse at 50% 48%, transparent 50%, rgba(43, 43, 43, 0.06) 100%);
+}
+
+/* Speed ring & central radial light bloom (opacity + transform only) */
+.sb-speed-ring {
+  position: absolute;
+  left: 50%;
+  top: 48%;
+  width: clamp(220px, 42vw, 480px);
+  aspect-ratio: 1;
+  border-radius: 50%;
+  border: 1px solid rgba(207, 164, 123, 0.85);
+  transform: translate(-50%, -50%) scale(0.4);
+  opacity: 0;
+  pointer-events: none;
+}
+
+.sb-splash-root.is-active .sb-speed-ring {
+  animation: sbSpeedRing calc(var(--splash-duration) * 0.13) var(--sb-ease-enter) var(--sb-zoom-delay) forwards;
+}
+
+.sb-bloom {
+  position: absolute;
+  left: 50%;
+  top: 48%;
+  width: clamp(260px, 50vw, 620px);
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(255, 255, 255, 0.9) 0%, rgba(246, 238, 228, 0.52) 44%, transparent 72%);
+  transform: translate(-50%, -50%) scale(0.2);
+  opacity: 0;
+  pointer-events: none;
+  will-change: transform, opacity;
+}
+
+.sb-splash-root.is-active .sb-bloom {
+  animation: sbZoomBloom var(--sb-zoom-dur) var(--sb-ease-zoom) var(--sb-zoom-delay) forwards;
+}
+
+/* Camera dolly & zoom containers */
+.sb-dolly-stage {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  will-change: transform;
+}
+
+.sb-splash-root.is-active .sb-dolly-stage {
+  animation: sbCameraDolly var(--sb-dolly-dur) var(--sb-ease-enter) forwards;
+}
+
+.sb-zoom-stage {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  contain: layout style;
+  transform-origin: 50% 48%;
+  will-change: transform;
+}
+
+.sb-splash-root.is-active .sb-zoom-stage {
+  animation:
+    sbZoomAnticipate var(--sb-antic-dur) var(--sb-ease-enter) var(--sb-antic-delay) forwards,
+    sbStageZoom var(--sb-zoom-dur) var(--sb-ease-zoom) var(--sb-zoom-delay) forwards;
+}
+
+.sb-brand-lockup {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: clamp(10px, 1.8vh, 18px);
+}
+
+.sb-splash-root.is-active .sb-wordmark-zoom {
+  animation: sbOpacityFadeOut var(--sb-word-fade-dur) ease-out var(--sb-word-fade-delay) forwards;
+}
+
+.sb-wordmark-settle {
+  transform-origin: center center;
+}
+
+.sb-splash-root.is-active .sb-wordmark-settle {
+  animation:
+    sbWordmarkSettle var(--sb-settle-dur) var(--sb-ease-enter) var(--sb-settle-delay) both,
+    sbWordmarkBreathe var(--sb-antic-dur) var(--sb-ease-enter) var(--sb-antic-delay) forwards;
+}
+
+.sb-wordmark {
+  position: relative;
+  display: inline-flex;
+  align-items: baseline;
+  justify-content: center;
+  contain: layout style;
+  font-family: 'Cormorant Garamond', 'Playfair Display', Georgia, serif;
+  font-weight: 300;
+  font-size: clamp(2rem, 8vw, 6.5rem);
+  letter-spacing: 0.28em;
+  line-height: 1.05;
+  white-space: nowrap;
+  user-select: none;
+}
+
+/* Static pre-softened duplicate faded in late zoom via opacity only (zero blur animation) */
+.sb-wordmark-preblur {
+  position: absolute;
+  inset: 0;
+  color: rgba(43, 43, 43, 0.5);
+  filter: blur(4px);
+  opacity: 0;
+  pointer-events: none;
+}
+
+.sb-splash-root.is-active .sb-wordmark-preblur {
+  animation: sbPreblurDissolve var(--sb-word-fade-dur) ease-out var(--sb-word-fade-delay) forwards;
+}
+
+/* Static background-clip gradient parallax depth copy behind main word */
+.sb-wordmark-depth {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(120deg, rgba(111, 138, 104, 0.85) 0%, rgba(111, 138, 104, 0.3) 55%, transparent 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  opacity: 0;
+  transform: translate3d(3px, 3px, 0);
+  pointer-events: none;
+}
+
+.sb-splash-root.is-active .sb-wordmark-depth {
+  animation: sbDepthParallax var(--sb-depth-dur) ease-in-out var(--sb-depth-delay) both;
+}
+
+/* Outward letter parting during camera zoom */
+.sb-letter-spread {
+  --char-delay: calc(var(--sb-reveal-offset) + var(--char-index, 0) * var(--sb-stagger));
+  position: relative;
+  display: inline-block;
+}
+
+.sb-letter-spread:last-of-type {
+  margin-right: -0.28em;
+}
+
+/* Phase-offset subtle hold float kept within 3 group keyframes (A/B/C) + outward part */
+.sb-splash-root.is-active .sb-float-group-a {
+  animation:
+    sbIdleFloatA 2.4s ease-in-out var(--sb-hold-delay) infinite,
+    sbLetterPart var(--sb-zoom-dur) var(--sb-ease-zoom) var(--sb-zoom-delay) forwards;
+}
+
+.sb-splash-root.is-active .sb-float-group-b {
+  animation:
+    sbIdleFloatB 2.4s ease-in-out var(--sb-hold-delay) infinite,
+    sbLetterPart var(--sb-zoom-dur) var(--sb-ease-zoom) var(--sb-zoom-delay) forwards;
+}
+
+.sb-splash-root.is-active .sb-float-group-c {
+  animation:
+    sbIdleFloatC 2.4s ease-in-out var(--sb-hold-delay) infinite,
+    sbLetterPart var(--sb-zoom-dur) var(--sb-ease-zoom) var(--sb-zoom-delay) forwards;
+}
+
+/* Static-blur ghost trail (~90ms delayed opacity + transform only) */
+.sb-letter-ghost {
+  position: absolute;
+  inset: 0;
+  color: #6F8A68;
+  opacity: 0;
+  pointer-events: none;
+  filter: blur(2px);
+}
+
+.sb-letter-slot {
+  position: relative;
+  display: inline-block;
+  opacity: 0;
+}
+
+/* Landing ripple pseudo-element ring (transform + opacity only) */
+.sb-letter-slot::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  bottom: 0.08em;
+  width: 0.72em;
+  height: 0.72em;
+  border-radius: 50%;
+  border: 1px solid #CFA47B;
+  transform: translate3d(-50%, 0, 0) scale(0.4);
+  opacity: 0;
+  pointer-events: none;
+}
+
+.sb-splash-root.is-active .sb-letter-slot::after {
+  animation: sbLandingRipple var(--sb-ripple-dur) var(--sb-ease-enter) calc(var(--char-delay) + var(--sb-letter-dur) * 0.58) both;
+}
+
+/* Letter-specific accents (transform + opacity only) */
+.sb-accent-s::before,
+.sb-accent-i2::before {
+  content: '';
+  position: absolute;
+  left: 50%;
+  bottom: -0.04em;
+  width: 0.55em;
+  height: 0.12em;
+  border-radius: 50%;
+  background: rgba(43, 43, 43, 0.22);
+  transform: translate3d(-50%, 0, 0) scale(0.6, 1);
+  opacity: 0;
+  pointer-events: none;
+}
+
+.sb-splash-root.is-active .sb-accent-s::before {
+  animation: sbShadowSquash calc(var(--splash-duration) * 0.065) var(--sb-ease-enter) calc(var(--char-delay) + var(--sb-letter-dur) * 0.55) both;
+}
+
+.sb-splash-root.is-active .sb-accent-i2::before {
+  animation: sbShadowSquash calc(var(--splash-duration) * 0.07) var(--sb-ease-enter) calc(var(--char-delay) + var(--sb-letter-dur) * 0.55) both;
+}
+
+.sb-i1-bubbles {
+  position: absolute;
+  left: 50%;
+  top: 0.05em;
+  pointer-events: none;
+}
+
+.sb-i1-dot {
+  position: absolute;
+  border-radius: 50%;
+  border: 1px solid rgba(207, 164, 123, 0.75);
+  opacity: 0;
+}
+
+.sb-i1-dot-a { width: 5px; height: 5px; left: -6px; }
+.sb-i1-dot-b { width: 4px; height: 4px; left: 4px; }
+
+.sb-splash-root.is-active .sb-i1-dot-a {
+  animation: sbI1BubbleA calc(var(--splash-duration) * 0.11) ease-out calc(var(--char-delay) + var(--sb-letter-dur) * 0.45) both;
+}
+
+.sb-splash-root.is-active .sb-i1-dot-b {
+  animation: sbI1BubbleB calc(var(--splash-duration) * 0.12) ease-out calc(var(--char-delay) + var(--sb-letter-dur) * 0.55) both;
+}
+
+.sb-accent-g1::before {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 52%;
+  width: 0.9em;
+  height: 0.9em;
+  border-radius: 50%;
+  border: 1px solid rgba(111, 138, 104, 0.6);
+  transform: translate3d(-50%, -50%, 0) scale(0.5);
+  opacity: 0;
+  pointer-events: none;
+}
+
+.sb-splash-root.is-active .sb-accent-g1::before {
+  animation: sbPopRing calc(var(--splash-duration) * 0.065) var(--sb-ease-enter) calc(var(--char-delay) + var(--sb-letter-dur) * 0.5) both;
+}
+
+.sb-accent-b::before,
+.sb-accent-g2::before {
+  content: '';
+  position: absolute;
+  inset: 0.08em 0;
+  background: linear-gradient(108deg, transparent 32%, rgba(255, 250, 240, 0.75) 50%, transparent 68%);
+  opacity: 0;
+  pointer-events: none;
+}
+
+.sb-splash-root.is-active .sb-accent-b::before,
+.sb-splash-root.is-active .sb-accent-g2::before {
+  animation: sbLetterGlint calc(var(--splash-duration) * 0.07) ease-out calc(var(--char-delay) + var(--sb-letter-dur) * 0.45) both;
+}
+
+/* D masked reveal using static overflow:hidden + transform translate3d (zero animated clip-path) */
+.sb-d-curtain {
+  position: relative;
+  display: inline-block;
+  overflow: hidden;
+  vertical-align: bottom;
+}
+
+.sb-d-inner {
+  display: inline-block;
+}
+
+.sb-splash-root.is-active .sb-d-inner {
+  animation: sbDCurtainReveal var(--sb-letter-dur) var(--sb-ease-enter) var(--char-delay) forwards;
+}
+
+.sb-accent-d::before {
+  content: '';
+  position: absolute;
+  top: 0.12em;
+  bottom: 0.1em;
+  left: 0;
+  width: 1.5px;
+  background: #CFA47B;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.sb-splash-root.is-active .sb-accent-d::before {
+  animation: sbDLeadingLine var(--sb-letter-dur) var(--sb-ease-enter) var(--char-delay) both;
+}
+
+/* 3px highlight lift + clipped static sage gradient wave */
+.sb-letter-lift {
+  position: relative;
+  display: inline-block;
+}
+
+.sb-splash-root.is-active .sb-letter-lift {
+  animation: sbHighlightLift var(--sb-highlight-dur) var(--sb-ease-enter) calc(var(--char-delay) + var(--sb-letter-dur) * 0.45) both;
+}
+
+.sb-glyph-base {
+  display: inline-block;
+  color: #2B2B2B;
+  text-shadow: 0 3px 10px rgba(43, 43, 43, 0.08);
+}
+
+.sb-glyph-sage-clip {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.sb-glyph-sage {
+  display: inline-block;
+  background: linear-gradient(125deg, #2B2B2B 0%, #6F8A68 42%, #8BA684 58%, #2B2B2B 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  opacity: 0;
+}
+
+.sb-splash-root.is-active .sb-glyph-sage {
+  animation: sbSageGradientShift var(--sb-highlight-dur) ease-in-out calc(var(--char-delay) + var(--sb-letter-dur) * 0.45) both;
+}
+
+/* Shimmer sweep moved cleanly with transform inside static clipped container */
+.sb-sweep-track {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.sb-sweep-band {
+  position: absolute;
+  inset: 0;
+  width: 45%;
+  background: linear-gradient(108deg, transparent 15%, rgba(207, 164, 123, 0.32) 42%, rgba(255, 250, 240, 0.56) 52%, transparent 80%);
+  transform: translate3d(-120%, 0, 0);
+  opacity: 0;
+}
+
+.sb-splash-root.is-active .sb-sweep-band {
+  animation: sbSweepSlide var(--sb-sweep1-dur) cubic-bezier(0.4, 0, 0.2, 1) var(--sb-sweep1-delay) both;
+}
+
+/* Center-out underline + traveling tan dot */
+.sb-underline-wrap {
+  position: relative;
+  width: clamp(160px, 34vw, 440px);
+  height: 6px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.sb-underline {
+  width: 100%;
+  height: 1.5px;
+  background: #CFA47B;
+  transform: scaleX(0);
+  transform-origin: center center;
+  opacity: 0;
+}
+
+.sb-splash-root.is-active .sb-underline {
+  animation: sbUnderlineDraw var(--sb-underline-dur) var(--sb-ease-enter) var(--sb-underline-delay) forwards;
+}
+
+.sb-underline-dot {
+  position: absolute;
+  left: 0;
+  top: 50%;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: #CFA47B;
+  transform: translate3d(0, -50%, 0);
+  opacity: 0;
+}
+
+.sb-splash-root.is-active .sb-underline-dot {
+  animation: sbUnderlineDot var(--sb-dot-dur) var(--sb-ease-enter) var(--sb-dot-delay) both;
+}
+
+/* Debug controls */
+.sb-debug-controls {
+  position: fixed;
+  bottom: max(18px, env(safe-area-inset-bottom, 18px));
+  right: max(18px, env(safe-area-inset-right, 18px));
+  z-index: 10;
+  display: flex;
+  gap: 8px;
+}
+
+.sb-debug-btn {
+  padding: 6px 14px;
+  border-radius: 999px;
+  border: 1px solid rgba(43, 43, 43, 0.16);
+  background: rgba(43, 43, 43, 0.88);
+  color: #F6EEE4;
+  font-size: 12px;
+  font-family: system-ui, sans-serif;
+  cursor: pointer;
+}
+
+/* Parent app under-splash containment */
+.app-reveal-root.is-under-splash {
+  content-visibility: auto;
+}
+
+/* ═══ Lite Fallback & Reduced Motion ═══ */
+.sb-splash-root.is-lite .sb-blob,
+.sb-splash-root.is-lite .sb-float-group-a,
+.sb-splash-root.is-lite .sb-float-group-b,
+.sb-splash-root.is-lite .sb-float-group-c {
+  animation-duration: 0.01ms !important;
+}
+
+.sb-splash-root.is-reduced .sb-bg-layer,
+.sb-splash-root.is-reduced .sb-letter-ghost,
+.sb-splash-root.is-reduced .sb-wordmark-depth,
+.sb-splash-root.is-reduced .sb-wordmark-preblur,
+.sb-splash-root.is-reduced .sb-sweep-track,
+.sb-splash-root.is-reduced .sb-bloom,
+.sb-splash-root.is-reduced .sb-speed-ring,
+.sb-splash-root.is-reduced .sb-underline-dot,
+.sb-splash-root.is-reduced .sb-i1-bubbles {
+  display: none !important;
+}
+
+.sb-splash-root.is-reduced .sb-letter-slot {
+  animation: none !important;
+  opacity: 1;
+  transform: none;
+}
+
+.sb-splash-root.is-reduced .sb-letter-slot::after,
+.sb-splash-root.is-reduced .sb-letter-slot::before,
+.sb-splash-root.is-reduced .sb-d-inner,
+.sb-splash-root.is-reduced .sb-letter-lift,
+.sb-splash-root.is-reduced .sb-letter-spread,
+.sb-splash-root.is-reduced .sb-dolly-stage,
+.sb-splash-root.is-reduced .sb-zoom-stage,
+.sb-splash-root.is-reduced .sb-wordmark-settle,
+.sb-splash-root.is-reduced .sb-wordmark-zoom {
+  animation: none !important;
+  transform: none;
+}
+
+.sb-splash-root.is-reduced .sb-underline {
+  animation: none !important;
+  opacity: 1;
+  transform: scaleX(1);
+}
+
+/* ═══ Per-Letter Entrance & Ghost Bindings ═══ */
+.sb-splash-root.is-active .sb-letter-slot.sb-anim-s  { animation: sbLetterS  var(--sb-letter-dur) var(--sb-ease-enter) var(--char-delay) forwards; }
+.sb-splash-root.is-active .sb-letter-slot.sb-anim-i1 { animation: sbLetterI1 var(--sb-letter-dur) var(--sb-ease-enter) var(--char-delay) forwards; }
+.sb-splash-root.is-active .sb-letter-slot.sb-anim-g1 { animation: sbLetterG1 var(--sb-letter-dur) var(--sb-ease-enter) var(--char-delay) forwards; }
+.sb-splash-root.is-active .sb-letter-slot.sb-anim-n  { animation: sbLetterN  var(--sb-letter-dur) var(--sb-ease-enter) var(--char-delay) forwards; }
+.sb-splash-root.is-active .sb-letter-slot.sb-anim-b  { animation: sbLetterB  var(--sb-letter-dur) var(--sb-ease-enter) var(--char-delay) forwards; }
+.sb-splash-root.is-active .sb-letter-slot.sb-anim-r  { animation: sbLetterR  var(--sb-letter-dur) var(--sb-ease-enter) var(--char-delay) forwards; }
+.sb-splash-root.is-active .sb-letter-slot.sb-anim-i2 { animation: sbLetterI2 var(--sb-letter-dur) var(--sb-ease-enter) var(--char-delay) forwards; }
+.sb-splash-root.is-active .sb-letter-slot.sb-anim-d  { animation: sbLetterD  var(--sb-letter-dur) var(--sb-ease-enter) var(--char-delay) forwards; }
+.sb-splash-root.is-active .sb-letter-slot.sb-anim-g2 { animation: sbLetterG2 var(--sb-letter-dur) var(--sb-ease-enter) var(--char-delay) forwards; }
+.sb-splash-root.is-active .sb-letter-slot.sb-anim-e  { animation: sbLetterE  var(--sb-letter-dur) var(--sb-ease-enter) var(--char-delay) forwards; }
+
+.sb-splash-root.is-active .sb-letter-ghost.sb-anim-s  { animation: sbLetterS  var(--sb-letter-dur) var(--sb-ease-enter) calc(var(--char-delay) + var(--sb-ghost-delay)) forwards, sbGhostFade var(--sb-letter-dur) ease-out calc(var(--char-delay) + var(--sb-ghost-delay)) forwards; }
+.sb-splash-root.is-active .sb-letter-ghost.sb-anim-i1 { animation: sbLetterI1 var(--sb-letter-dur) var(--sb-ease-enter) calc(var(--char-delay) + var(--sb-ghost-delay)) forwards, sbGhostFade var(--sb-letter-dur) ease-out calc(var(--char-delay) + var(--sb-ghost-delay)) forwards; }
+.sb-splash-root.is-active .sb-letter-ghost.sb-anim-g1 { animation: sbLetterG1 var(--sb-letter-dur) var(--sb-ease-enter) calc(var(--char-delay) + var(--sb-ghost-delay)) forwards, sbGhostFade var(--sb-letter-dur) ease-out calc(var(--char-delay) + var(--sb-ghost-delay)) forwards; }
+.sb-splash-root.is-active .sb-letter-ghost.sb-anim-n  { animation: sbLetterN  var(--sb-letter-dur) var(--sb-ease-enter) calc(var(--char-delay) + var(--sb-ghost-delay)) forwards, sbGhostFade var(--sb-letter-dur) ease-out calc(var(--char-delay) + var(--sb-ghost-delay)) forwards; }
+.sb-splash-root.is-active .sb-letter-ghost.sb-anim-b  { animation: sbLetterB  var(--sb-letter-dur) var(--sb-ease-enter) calc(var(--char-delay) + var(--sb-ghost-delay)) forwards, sbGhostFade var(--sb-letter-dur) ease-out calc(var(--char-delay) + var(--sb-ghost-delay)) forwards; }
+.sb-splash-root.is-active .sb-letter-ghost.sb-anim-r  { animation: sbLetterR  var(--sb-letter-dur) var(--sb-ease-enter) calc(var(--char-delay) + var(--sb-ghost-delay)) forwards, sbGhostFade var(--sb-letter-dur) ease-out calc(var(--char-delay) + var(--sb-ghost-delay)) forwards; }
+.sb-splash-root.is-active .sb-letter-ghost.sb-anim-i2 { animation: sbLetterI2 var(--sb-letter-dur) var(--sb-ease-enter) calc(var(--char-delay) + var(--sb-ghost-delay)) forwards, sbGhostFade var(--sb-letter-dur) ease-out calc(var(--char-delay) + var(--sb-ghost-delay)) forwards; }
+.sb-splash-root.is-active .sb-letter-ghost.sb-anim-d  { animation: sbLetterD  var(--sb-letter-dur) var(--sb-ease-enter) calc(var(--char-delay) + var(--sb-ghost-delay)) forwards, sbGhostFade var(--sb-letter-dur) ease-out calc(var(--char-delay) + var(--sb-ghost-delay)) forwards; }
+.sb-splash-root.is-active .sb-letter-ghost.sb-anim-g2 { animation: sbLetterG2 var(--sb-letter-dur) var(--sb-ease-enter) calc(var(--char-delay) + var(--sb-ghost-delay)) forwards, sbGhostFade var(--sb-letter-dur) ease-out calc(var(--char-delay) + var(--sb-ghost-delay)) forwards; }
+.sb-splash-root.is-active .sb-letter-ghost.sb-anim-e  { animation: sbLetterE  var(--sb-letter-dur) var(--sb-ease-enter) calc(var(--char-delay) + var(--sb-ghost-delay)) forwards, sbGhostFade var(--sb-letter-dur) ease-out calc(var(--char-delay) + var(--sb-ghost-delay)) forwards; }
+
+/* ═══ Strictly Transform + Opacity Keyframes ═══ */
+@keyframes sbBlobDriftA {
+  0%   { transform: translate3d(0, 0, 0) scale(1); }
+  100% { transform: translate3d(8vw, 6vh, 0) scale(1.12); }
+}
+
+@keyframes sbBlobDriftB {
+  0%   { transform: translate3d(0, 0, 0) scale(1); }
+  100% { transform: translate3d(-7vw, -5vh, 0) scale(1.1); }
+}
+
+@keyframes sbBlobDriftC {
+  0%   { transform: translate3d(0, 0, 0) scale(0.96); }
+  100% { transform: translate3d(-4vw, 5vh, 0) scale(1.08); }
+}
+
+@keyframes sbBubbleGroupA {
+  0%   { opacity: 0; transform: translate3d(0, 6vh, 0); }
+  15%  { opacity: 0.65; }
+  85%  { opacity: 0.45; }
+  100% { opacity: 0; transform: translate3d(12px, -78vh, 0); }
+}
+
+@keyframes sbBubbleGroupB {
+  0%   { opacity: 0; transform: translate3d(0, 4vh, 0); }
+  15%  { opacity: 0.6; }
+  85%  { opacity: 0.4; }
+  100% { opacity: 0; transform: translate3d(-16px, -84vh, 0); }
+}
+
+@keyframes sbBubbleGroupC {
+  0%   { opacity: 0; transform: translate3d(0, 8vh, 0); }
+  15%  { opacity: 0.55; }
+  85%  { opacity: 0.38; }
+  100% { opacity: 0; transform: translate3d(10px, -76vh, 0); }
+}
+
+@keyframes sbCameraDolly {
+  0%   { transform: scale(1); }
+  100% { transform: scale(1.05); }
+}
+
+@keyframes sbLetterS {
+  0%   { opacity: 0; transform: translate3d(0, -34px, 0); }
+  72%  { opacity: 1; transform: translate3d(0, 2px, 0) scaleY(0.97); }
+  100% { opacity: 1; transform: translate3d(0, 0, 0) scaleY(1); }
+}
+
+@keyframes sbLetterI1 {
+  0%   { opacity: 0; transform: translate3d(0, 30px, 0) scale(0.6); }
+  100% { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+}
+
+@keyframes sbLetterG1 {
+  0%   { opacity: 0; transform: scale(0.4); }
+  68%  { opacity: 1; transform: scale(1.04); }
+  100% { opacity: 1; transform: scale(1); }
+}
+
+@keyframes sbLetterN {
+  0%   { opacity: 0; transform: translate3d(-32px, 0, 0) skewX(-8deg); }
+  78%  { opacity: 1; transform: translate3d(1px, 0, 0) skewX(1deg); }
+  100% { opacity: 1; transform: translate3d(0, 0, 0) skewX(0deg); }
+}
+
+@keyframes sbLetterB {
+  0%   { opacity: 0; transform: scale(0.58); }
+  45%  { opacity: 1; transform: scale(0.92, 1.06); }
+  72%  { opacity: 1; transform: scale(1.05, 0.96); }
+  88%  { opacity: 1; transform: scale(0.99, 1.01); }
+  100% { opacity: 1; transform: scale(1, 1); }
+}
+
+@keyframes sbLetterR {
+  0%   { opacity: 0; transform: translate3d(0, -46px, 0) rotate(6deg); }
+  75%  { opacity: 1; transform: translate3d(0, 1px, 0) rotate(-0.25deg); }
+  100% { opacity: 1; transform: translate3d(0, 0, 0) rotate(0deg); }
+}
+
+@keyframes sbLetterI2 {
+  0%   { opacity: 0; transform: translate3d(0, -36px, 0) scale(1, 1); }
+  62%  { opacity: 1; transform: translate3d(0, 2px, 0) scale(1.04, 0.95); }
+  82%  { opacity: 1; transform: translate3d(0, -2px, 0) scale(0.99, 1.02); }
+  100% { opacity: 1; transform: translate3d(0, 0, 0) scale(1, 1); }
+}
+
+@keyframes sbLetterD {
+  0%   { opacity: 0; transform: translate3d(-12px, 0, 0); }
+  100% { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+
+@keyframes sbDCurtainReveal {
+  0%   { transform: translate3d(-102%, 0, 0); }
+  100% { transform: translate3d(0, 0, 0); }
+}
+
+@keyframes sbLetterG2 {
+  0%   { opacity: 0; transform: perspective(600px) rotateX(70deg); }
+  100% { opacity: 1; transform: perspective(600px) rotateX(0deg); }
+}
+
+@keyframes sbLetterE {
+  0%   { opacity: 0; transform: translate3d(0, 28px, 0); }
+  74%  { opacity: 1; transform: translate3d(0, -3px, 0); }
+  100% { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+
+@keyframes sbGhostFade {
+  0%   { opacity: 0; }
+  35%  { opacity: 0.18; }
+  100% { opacity: 0; }
+}
+
+@keyframes sbLandingRipple {
+  0%   { opacity: 0.35; transform: translate3d(-50%, 0, 0) scale(0.4); }
+  100% { opacity: 0; transform: translate3d(-50%, 0, 0) scale(2.2); }
+}
+
+@keyframes sbShadowSquash {
+  0%   { opacity: 0; transform: translate3d(-50%, 0, 0) scale(0.6, 1); }
+  40%  { opacity: 0.9; transform: translate3d(-50%, 0, 0) scale(1.3, 0.55); }
+  100% { opacity: 0; transform: translate3d(-50%, 0, 0) scale(0.9, 1); }
+}
+
+@keyframes sbI1BubbleA {
+  0%   { opacity: 0; transform: translate3d(0, 0, 0); }
+  35%  { opacity: 0.8; }
+  100% { opacity: 0; transform: translate3d(-4px, -22px, 0); }
+}
+
+@keyframes sbI1BubbleB {
+  0%   { opacity: 0; transform: translate3d(0, 0, 0); }
+  40%  { opacity: 0.7; }
+  100% { opacity: 0; transform: translate3d(5px, -28px, 0); }
+}
+
+@keyframes sbPopRing {
+  0%   { opacity: 0.45; transform: translate3d(-50%, -50%, 0) scale(0.5); }
+  100% { opacity: 0; transform: translate3d(-50%, -50%, 0) scale(1.65); }
+}
+
+@keyframes sbLetterGlint {
+  0%   { opacity: 0; transform: translate3d(-40%, 0, 0); }
+  50%  { opacity: 0.85; }
+  100% { opacity: 0; transform: translate3d(40%, 0, 0); }
+}
+
+@keyframes sbDLeadingLine {
+  0%   { opacity: 0; transform: translate3d(0, 0, 0); }
+  20%  { opacity: 0.85; }
+  90%  { opacity: 0.65; }
+  100% { opacity: 0; transform: translate3d(0.75em, 0, 0); }
+}
+
+@keyframes sbHighlightLift {
+  0%   { transform: translate3d(0, 0, 0); }
+  45%  { transform: translate3d(0, -3px, 0); }
+  100% { transform: translate3d(0, 0, 0); }
+}
+
+@keyframes sbSageGradientShift {
+  0%   { opacity: 0; transform: translate3d(-12%, 0, 0); }
+  45%  { opacity: 0.95; transform: translate3d(0, 0, 0); }
+  100% { opacity: 0; transform: translate3d(12%, 0, 0); }
+}
+
+@keyframes sbIdleFloatA {
+  0%, 100% { transform: translate3d(0, 0, 0) rotate(0deg); }
+  35%      { transform: translate3d(0, -3px, 0) rotate(0.4deg); }
+  75%      { transform: translate3d(0, 3px, 0) rotate(-0.4deg); }
+}
+
+@keyframes sbIdleFloatB {
+  0%, 100% { transform: translate3d(0, 2px, 0) rotate(-0.3deg); }
+  40%      { transform: translate3d(0, -3px, 0) rotate(0.4deg); }
+  80%      { transform: translate3d(0, 1px, 0) rotate(0deg); }
+}
+
+@keyframes sbIdleFloatC {
+  0%, 100% { transform: translate3d(0, -2px, 0) rotate(0.3deg); }
+  45%      { transform: translate3d(0, 3px, 0) rotate(-0.4deg); }
+  85%      { transform: translate3d(0, -1px, 0) rotate(0.1deg); }
+}
+
+@keyframes sbWordmarkSettle {
+  0%   { transform: scaleX(1.03); }
+  100% { transform: scaleX(1); }
+}
+
+@keyframes sbWordmarkBreathe {
+  0%   { transform: scale(1) scaleX(1); }
+  100% { transform: scale(0.97) scaleX(0.96); }
+}
+
+@keyframes sbDepthParallax {
+  0%   { opacity: 0; transform: translate3d(3px, 3px, 0); }
+  25%  { opacity: 0.25; }
+  55%  { opacity: 0.25; transform: translate3d(7px, 5px, 0); }
+  100% { opacity: 0; transform: translate3d(3px, 3px, 0); }
+}
+
+@keyframes sbSweepSlide {
+  0%   { opacity: 0; transform: translate3d(-120%, 0, 0); }
+  20%  { opacity: 0.85; }
+  80%  { opacity: 0.85; }
+  100% { opacity: 0; transform: translate3d(240%, 0, 0); }
+}
+
+@keyframes sbUnderlineDraw {
+  0%   { opacity: 0; transform: scaleX(0); }
+  25%  { opacity: 1; }
+  100% { opacity: 1; transform: scaleX(1); }
+}
+
+@keyframes sbUnderlineDot {
+  0%   { opacity: 0; transform: translate3d(0, -50%, 0); }
+  15%  { opacity: 1; }
+  85%  { opacity: 1; }
+  100% { opacity: 0; transform: translate3d(clamp(155px, 34vw, 435px), -50%, 0); }
+}
+
+@keyframes sbZoomAnticipate {
+  0%   { transform: translate3d(0, 0, 0) scale(1); }
+  100% { transform: translate3d(0, 0, 0) scale(0.97); }
+}
+
+@keyframes sbStageZoom {
+  0%   { transform: translate3d(0, 0, 0) scale(0.97); }
+  100% { transform: translate3d(0, 0, 0) scale(28); }
+}
+
+@keyframes sbLetterPart {
+  0%   { transform: translate3d(0, 0, 0); }
+  100% { transform: translate3d(calc(var(--spread, 0) * 28px), 0, 0); }
+}
+
+@keyframes sbSpeedRing {
+  0%   { opacity: 0.12; transform: translate3d(-50%, -50%, 0) scale(0.4); }
+  100% { opacity: 0; transform: translate3d(-50%, -50%, 0) scale(2.8); }
+}
+
+@keyframes sbZoomBloom {
+  0%   { opacity: 0; transform: translate3d(-50%, -50%, 0) scale(0.2); }
+  70%  { opacity: 0.85; transform: translate3d(-50%, -50%, 0) scale(2.6); }
+  100% { opacity: 0; transform: translate3d(-50%, -50%, 0) scale(3.4); }
+}
+
+@keyframes sbOpacityFadeOut {
+  0%   { opacity: 1; }
+  100% { opacity: 0; }
+}
+
+@keyframes sbPreblurDissolve {
+  0%   { opacity: 0; }
+  45%  { opacity: 0.55; }
+  100% { opacity: 0; }
+}
+
+@keyframes sbOverlayDissolve {
+  0%   { opacity: 1; }
+  100% { opacity: 0; }
+}
+
+@keyframes sbReducedOverlay {
+  0%       { opacity: 0; }
+  33%, 67% { opacity: 1; }
+  100%     { opacity: 0; }
+}

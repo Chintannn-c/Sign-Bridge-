@@ -185,18 +185,19 @@ class TranslatorModel:
     HYBRID_STGCN_WEIGHT = 0.35
     HYBRID_TEMPERATURE = 1.20
 
-    def __init__(self):
+    def __init__(self, eager_load: bool = True):
         self.stgcn_model = None
         self.xgb_model = None
         self.model = None
-        self.mode = 'heuristic'  # 'hybrid_ensemble' | 'stgcn' | 'xgboost' | 'deep_learning' | 'heuristic'
+        self.mode = 'loading' if not eager_load else 'heuristic'  # 'hybrid_ensemble' | 'stgcn' | 'xgboost' | 'deep_learning' | 'heuristic'
         self.hybrid_xgb_weight = self.HYBRID_XGB_WEIGHT
         self.hybrid_stgcn_weight = self.HYBRID_STGCN_WEIGHT
         self.hybrid_temperature = self.HYBRID_TEMPERATURE
         self.mendeley_ref = {}
         self.metadata = {}
         self.centroid_validator = CentroidValidator()
-        self._load()
+        if eager_load:
+            self._load()
 
     def _load(self):
         """Attempt to load trained models; fall back to heuristic.
@@ -212,7 +213,7 @@ class TranslatorModel:
         self.stgcn_model = None
         self.xgb_model = None
         self.model = None
-        self.mode = 'heuristic'
+        self.mode = 'loading'
         self.xgb_feature_mode = 'geometric_invariants_208d'
         self.hybrid_xgb_weight = self.HYBRID_XGB_WEIGHT
         self.hybrid_stgcn_weight = self.HYBRID_STGCN_WEIGHT

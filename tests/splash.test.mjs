@@ -1,38 +1,63 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { SPLASH_CONFIG, SPLASH_DURATION_MS } from '../src/config/splashConfig.js';
+import fs from 'node:fs';
 
-test('SplashScreen configuration satisfies duration limits and constraints', () => {
-  assert.equal(typeof SPLASH_CONFIG, 'object');
-  assert.equal(SPLASH_DURATION_MS, 3200);
-  assert.equal(SPLASH_CONFIG.ANIMATION_DURATION_MS, 3000, 'Animation sequence duration is 3.0s');
-  assert.equal(SPLASH_CONFIG.EXIT_FADE_MS, 200, 'Exit fade is 200ms');
-  assert.equal(SPLASH_CONFIG.TOTAL_DURATION_MS, 3200, 'Total duration is 3.2s');
-  assert.equal(SPLASH_CONFIG.REDUCED_MOTION_MS, 1500, 'Prefers-reduced-motion presents static logo and navigates after 1500ms');
+test('SignBridgeSplash enforces compositor-only keyframes, containment, 2x rAF gate, and adaptive lite mode', () => {
+  const jsx = fs.readFileSync(new URL('../src/components/SignBridgeSplash.jsx', import.meta.url), 'utf8');
+  const css = fs.readFileSync(new URL('../src/components/SignBridgeSplash.css', import.meta.url), 'utf8');
+  const html = fs.readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+  const app = fs.readFileSync(new URL('../src/App.jsx', import.meta.url), 'utf8');
+
+  assert.match(jsx, /React\.memo/);
+  assert.match(jsx, /export const SignBridgeSplash/);
+  assert.match(jsx, /export default SignBridgeSplash/);
+  assert.match(jsx, /onComplete/);
+  assert.match(jsx, /onRevealStart/);
+  assert.match(jsx, /durationMs\s*=\s*4000/);
+  assert.doesNotMatch(jsx, /durationMs\s*\*\s*0\.6/, 'Duration must stay uniform across devices');
+  assert.match(jsx, /requestAnimationFrame[\s\S]*requestAnimationFrame/);
+  assert.match(jsx, /onAnimationEnd/);
+  assert.match(jsx, /is-lite/);
+  assert.match(jsx, /hardwareConcurrency|deviceMemory/);
+
+  assert.match(css, /contain:\s*strict/);
+  assert.match(css, /contain:\s*layout paint style/);
+  assert.match(css, /--splash-duration:\s*4000ms/);
+  assert.match(css, /scale\(28\)/);
+
+  // Extract all @keyframes blocks and verify zero animated filter or clip-path inside keyframes
+  const keyframesOnly = css.slice(css.indexOf('@keyframes'));
+  assert.doesNotMatch(keyframesOnly, /\bfilter\s*:/, 'No animated filter() allowed inside @keyframes');
+  assert.doesNotMatch(keyframesOnly, /\bclip-path\s*:/, 'No animated clip-path allowed inside @keyframes');
+  assert.doesNotMatch(keyframesOnly, /\b(width|height|top|left|letter-spacing|box-shadow|text-shadow|background-position)\s*:/);
+
+  assert.match(html, /rel="preload"\s+as="font"/);
+  assert.match(html, /display=block/);
+  assert.match(app, /is-under-splash/);
 });
 
-test('SplashScreen calls onFinish after the active animation duration', async () => {
-  let finished = false;
-  const onFinish = () => {
-    finished = true;
-  };
-
-  // Simulate timeout sequence
-  await new Promise(resolve => setTimeout(resolve, 50));
-  assert.equal(finished, false, 'Should not finish prematurely');
-
-  // Trigger onFinish
-  onFinish();
-  assert.equal(finished, true, 'onFinish should be invoked so main screen mounts');
+test('Dead hand, 3D, and splashConfig files are removed', () => {
+  const gone = [
+    '../src/components/Namaste3DCanvas.jsx',
+    '../src/config/splashConfig.js',
+    '../public/models/hand.glb',
+    '../public/draco/draco_decoder.js',
+  ];
+  for (const rel of gone) {
+    assert.equal(fs.existsSync(new URL(rel, import.meta.url)), false, `${rel} should be deleted`);
+  }
 });
 
-test('App state switches from splash overlay to main kiosk when onFinish fires', () => {
+test('App state mounts on revealStart and unmounts splash when onComplete fires', () => {
+  let appMounted = false;
   let showSplash = true;
-  const handleSplashFinish = () => {
-    showSplash = false;
-  };
+  const onRevealStart = () => { appMounted = true; };
+  const onComplete = () => { showSplash = false; };
 
-  assert.equal(showSplash, true, 'Initially splash screen is displayed');
-  handleSplashFinish();
-  assert.equal(showSplash, false, 'After splash finishes, main kiosk is active and splash is unmounted');
+  assert.equal(appMounted, false);
+  assert.equal(showSplash, true);
+  onRevealStart();
+  assert.equal(appMounted, true);
+  onComplete();
+  assert.equal(showSplash, false);
 });

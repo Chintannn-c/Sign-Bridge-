@@ -6,7 +6,7 @@
 
 export const ISL_YOUTUBE_PLAYLIST_URL = "https://youtube.com/playlist?list=PLxYMaKXKMMcMgg4f47WkG7AM0bb3AyjTi";
 
-export const ISL_ALPHABET_DATA = [
+const ISL_ALPHABET_DATA = [
   {
     letter: 'A',
     symbol: '👉👍',

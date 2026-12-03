@@ -1,11 +1,9 @@
 import React, { useEffect, useRef, useState, useCallback } from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
 import { useWebcam } from '../hooks/useWebcam';
 import { useHandDetection } from '../hooks/useHandDetection';
 import { useGestureRecognition } from '../hooks/useGestureRecognition';
 import { HandTrackingOverlay } from './SignLanguageAssistant/HandTrackingOverlay';
 import { Video, VideoOff, CameraOff, Camera, FlipHorizontal, Layers, Maximize2, Minimize2, Send, Trash2, Timer, TimerOff, Activity } from 'lucide-react';
-import './SignLanguageAssistant/assistant.css';
 
 /**
  * Pure React Camera View Component
@@ -143,6 +141,10 @@ export const CameraView = ({ isActive, onRecognitionUpdate, onSendMessage }) => 
     window.addEventListener('resize', handleResize);
 
     const render = () => {
+      if (document.hidden) {
+        animId = requestAnimationFrame(render);
+        return;
+      }
       step += 0.05;
       const width = canvas.width;
       const height = canvas.height;
@@ -300,7 +302,7 @@ export const CameraView = ({ isActive, onRecognitionUpdate, onSendMessage }) => 
                   <div className="steady-progress-track">
                     <div 
                       className="steady-progress-bar" 
-                      style={{ width: `${Math.round((recognition.steadyProgress || 0) * 100)}%` }} 
+                      style={{ transform: `scaleX(${Math.max(0, Math.min(1, recognition.steadyProgress || 0))})` }} 
                     />
                   </div>
                 )}
@@ -338,28 +340,22 @@ export const CameraView = ({ isActive, onRecognitionUpdate, onSendMessage }) => 
             />
 
             {/* Detected Sign Badge: restyled with soft sage pop on lock */}
-            <AnimatePresence mode="wait">
-              {activeSign && (
-                <motion.div
-                  key={`sign-${activeSign}`}
-                  initial={{ scale: 0.8, opacity: 0, y: 10, x: '-50%' }}
-                  animate={{ scale: 1, opacity: 1, y: 0, x: '-50%' }}
-                  exit={{ scale: 0.8, opacity: 0, y: -6, x: '-50%' }}
-                  transition={{ type: 'spring', stiffness: 500, damping: 25 }}
-                  className={`detected-sign-hud-badge ${recognition.gestureState === 'cooldown' ? 'is-locked' : ''}`}
-                >
-                  <div className="detected-sign-label">
-                    {activeSign}
+            {activeSign && (
+              <div
+                key={`sign-${activeSign}`}
+                className={`detected-sign-hud-badge sb-hud-in ${recognition.gestureState === 'cooldown' ? 'is-locked' : ''}`}
+              >
+                <div className="detected-sign-label">
+                  {activeSign}
+                </div>
+                {recognition.confidence > 0 && (
+                  <div className="detected-sign-conf">
+                    {Math.round(recognition.confidence * 100)}% {isWordMode ? 'Word' : 'Letter'}
+                    {recognition.gestureState === 'cooldown' ? ' • Locked' : ''}
                   </div>
-                  {recognition.confidence > 0 && (
-                    <div className="detected-sign-conf">
-                      {Math.round(recognition.confidence * 100)}% {isWordMode ? 'Word' : 'Letter'}
-                      {recognition.gestureState === 'cooldown' ? ' • Locked' : ''}
-                    </div>
-                  )}
-                </motion.div>
-              )}
-            </AnimatePresence>
+                )}
+              </div>
+            )}
 
             {/* Visible Model/Detection Failure Status */}
             {detection.error && (
@@ -385,8 +381,7 @@ export const CameraView = ({ isActive, onRecognitionUpdate, onSendMessage }) => 
                 position: 'absolute',
                 bottom: '10px',
                 left: '10px',
-                background: 'rgba(15, 23, 42, 0.85)',
-                backdropFilter: 'blur(4px)',
+                background: 'rgba(15, 23, 42, 0.92)',
                 border: '1px solid rgba(255, 255, 255, 0.12)',
                 borderRadius: '6px',
                 padding: '4px 8px',
@@ -457,16 +452,7 @@ export const CameraView = ({ isActive, onRecognitionUpdate, onSendMessage }) => 
                   <span>{recognition.sentenceBuffer}</span>
                   <span className="fullscreen-hud-cursor">|</span>
                   {recognition.inactivityCountdown && (
-                    <span style={{
-                      fontSize: '0.72rem',
-                      color: '#a78bfa',
-                      background: 'rgba(167, 139, 250, 0.15)',
-                      padding: '2px 8px',
-                      borderRadius: '6px',
-                      border: '1px solid rgba(167, 139, 250, 0.35)',
-                      fontWeight: 600,
-                      animation: 'pulse 1.5s infinite'
-                    }}>
+                    <span className="hud-countdown-badge">
                       Auto-send in {recognition.inactivityCountdown}s
                     </span>
                   )}

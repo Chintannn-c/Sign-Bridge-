@@ -1,27 +1,19 @@
 """
-SignBridge Gesture Recognition Pipeline & State Machine.
+SignBridge Gesture Recognition Helpers.
 
 Implements:
 1. Two open palms base NEUTRAL gesture detector.
 2. Idle/resting hand detector.
 3. Dataset-match centroid validation (rejects out-of-dataset gestures).
-4. State Machine: NEUTRAL -> ARMED -> CAPTURING -> COOLDOWN -> NEUTRAL.
-5. K-frame stability gating & majority-vote smoothing inside CAPTURING.
-6. Mandatory re-arm between any two consecutive gestures.
 """
 
 import json
 import logging
-from collections import deque, Counter
 from pathlib import Path
-from typing import Dict, Any, Optional, Tuple, List
+from typing import Dict, Any, Optional, Tuple
 import numpy as np
 
 from services.gesture_config import (
-    NEUTRAL_HOLD_FRAMES,
-    STABILITY_FRAMES_K,
-    CONFIDENCE_THRESHOLD,
-    MARGIN_THRESHOLD,
     DEFAULT_MAX_CENTROID_DISTANCE,
     IDLE_WRIST_Y_THRESHOLD,
     MIN_HAND_SPAN,
@@ -224,200 +216,3 @@ def is_idle_hand(landmarks: Any) -> bool:
         active_hands += 1
 
     return active_hands == 0
-
-
-class GestureStateMachine:
-    """
-    Enforces the required recognition lifecycle:
-    NEUTRAL -> ARMED -> CAPTURING -> COOLDOWN -> back to NEUTRAL.
-    """
-
-    STATES = ('NEUTRAL', 'ARMED', 'CAPTURING', 'COOLDOWN')
-
-    def __init__(
-        self,
-        neutral_hold_frames: int = NEUTRAL_HOLD_FRAMES,
-        stability_k: int = STABILITY_FRAMES_K,
-        cooldown_frames: int = 15,
-        majority_window_size: int = 5,
-        confidence_threshold: float = CONFIDENCE_THRESHOLD,
-        margin_threshold: float = MARGIN_THRESHOLD,
-        centroid_validator: Optional[CentroidValidator] = None,
-    ):
-        self.neutral_hold_frames = neutral_hold_frames
-        self.stability_k = stability_k
-        self.cooldown_frames = cooldown_frames
-        self.majority_window_size = majority_window_size
-        self.confidence_threshold = confidence_threshold
-        self.margin_threshold = margin_threshold
-
-        self.validator = centroid_validator or CentroidValidator()
-
-        # State tracking
-        self.state = 'NEUTRAL'
-        self.neutral_streak = 0
-        self.cooldown_remaining = 0
-
-        # Capturing buffers
-        self.majority_window: deque = deque(maxlen=majority_window_size)
-        self.current_candidate: Optional[str] = None
-        self.candidate_streak = 0
-        self.last_emitted_item: Optional[str] = None
-
-    def reset(self):
-        """Reset state machine to initial NEUTRAL state."""
-        self.state = 'NEUTRAL'
-        self.neutral_streak = 0
-        self.cooldown_remaining = 0
-        self.majority_window.clear()
-        self.current_candidate = None
-        self.candidate_streak = 0
-
-    def process_frame(
-        self,
-        landmarks: Any,
-        prediction: Optional[Dict[str, Any]] = None,
-        norm_landmarks: Optional[np.ndarray] = None,
-    ) -> Dict[str, Any]:
-        """
-        Step the state machine with the current video frame.
-
-        Args:
-            landmarks: raw 126 float list/array
-            prediction: dict from model with keys ('letter' or 'word', 'confidence', 'margin', etc.)
-            norm_landmarks: optional wrist-relative, scale-normalized 126 floats
-
-        Returns:
-            dict detailing state, emission (if any), metrics, and rejection info.
-        """
-        # 1. Analyze frame conditions
-        neutral = is_neutral_gesture(landmarks)
-        idle = is_idle_hand(landmarks)
-
-        emitted: Optional[str] = None
-        conf = float(prediction.get('confidence', 0.0)) if prediction else 0.0
-        margin = float(prediction.get('margin', 0.0)) if prediction else 0.0
-        pred_label = str(prediction.get('letter') or prediction.get('word') or '?') if prediction else '?'
-
-        dist = 0.0
-        dist_threshold = DEFAULT_MAX_CENTROID_DISTANCE
-        rejection_reason = None
-        is_rejected = False
-
-        # Validate prediction against thresholds and dataset centroids
-        if prediction and pred_label != '?':
-            if conf < self.confidence_threshold:
-                is_rejected = True
-                rejection_reason = 'low_confidence'
-            elif margin < self.margin_threshold:
-                is_rejected = True
-                rejection_reason = 'low_margin'
-            else:
-                # Centroid distance check
-                if norm_landmarks is not None:
-                    val_ok, dist, dist_threshold, r_reason = self.validator.validate(norm_landmarks, pred_label)
-                    if not val_ok:
-                        is_rejected = True
-                        rejection_reason = r_reason
-
-        if is_rejected:
-            pred_label = '?'
-
-        # 2. State Machine Transitions
-        if self.state == 'COOLDOWN':
-            self.cooldown_remaining -= 1
-            if self.cooldown_remaining <= 0 or neutral:
-                self.state = 'NEUTRAL'
-                self.neutral_streak = 1 if neutral else 0
-                self.cooldown_remaining = 0
-
-        elif self.state == 'NEUTRAL':
-            self.majority_window.clear()
-            self.current_candidate = None
-            self.candidate_streak = 0
-
-            if neutral:
-                self.neutral_streak += 1
-                if self.neutral_streak >= self.neutral_hold_frames:
-                    # Transition to ARMED
-                    self.state = 'ARMED'
-                    self.neutral_streak = 0
-            else:
-                self.neutral_streak = 0
-
-        elif self.state == 'ARMED':
-            self.majority_window.clear()
-            self.current_candidate = None
-            self.candidate_streak = 0
-
-            if idle:
-                # Stay in ARMED waiting for user to form a gesture
-                pass
-            elif neutral:
-                # Maintain armed state while user is in neutral
-                pass
-            else:
-                # User has moved out of neutral and into a gesture pose
-                self.state = 'CAPTURING'
-
-        if self.state == 'CAPTURING':
-            if idle:
-                # Hand dropped or left frame: reset streak
-                self.majority_window.clear()
-                self.current_candidate = None
-                self.candidate_streak = 0
-            elif neutral:
-                # User cancelled gesture and returned to neutral
-                self.state = 'NEUTRAL'
-                self.neutral_streak = 1
-                self.majority_window.clear()
-                self.current_candidate = None
-                self.candidate_streak = 0
-            else:
-                # Valid capturing frame
-                if not is_rejected and pred_label != '?':
-                    self.majority_window.append(pred_label)
-
-                    # Majority vote smoothing
-                    counts = Counter(self.majority_window)
-                    smoothed_label, _ = counts.most_common(1)[0]
-
-                    if smoothed_label == self.current_candidate:
-                        self.candidate_streak += 1
-                    else:
-                        self.current_candidate = smoothed_label
-                        self.candidate_streak = 1
-
-                    # K-frame stability check
-                    if self.candidate_streak >= self.stability_k:
-                        # EMIT GESTURE!
-                        emitted = self.current_candidate
-                        self.last_emitted_item = emitted
-
-                        # Move directly to COOLDOWN
-                        self.state = 'COOLDOWN'
-                        self.cooldown_remaining = self.cooldown_frames
-                        self.majority_window.clear()
-                        self.current_candidate = None
-                        self.candidate_streak = 0
-                else:
-                    # Low confidence / unknown gesture / transition noise
-                    # Do not commit, decay streak
-                    self.candidate_streak = max(0, self.candidate_streak - 1)
-
-        return {
-            'state': self.state,
-            'emitted': emitted,
-            'is_neutral': neutral,
-            'is_idle': idle,
-            'neutral_streak': self.neutral_streak,
-            'candidate_streak': self.candidate_streak,
-            'candidate': self.current_candidate,
-            'confidence': conf,
-            'margin': margin,
-            'centroid_distance': dist,
-            'centroid_threshold': dist_threshold,
-            'rejected': is_rejected,
-            'rejection_reason': rejection_reason,
-            'predicted_label': pred_label,
-        }

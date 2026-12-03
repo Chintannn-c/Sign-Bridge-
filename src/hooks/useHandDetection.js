@@ -16,7 +16,6 @@ import { computeHandOverlap } from '../components/SignLanguageAssistant/overlayE
 
 const MEDIAPIPE_HOLISTIC_CDN = 'https://cdn.jsdelivr.net/npm/@mediapipe/holistic@0.5.1675471629/holistic.min.js';
 const MEDIAPIPE_HANDS_CDN = 'https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4.1675469240/hands.min.js';
-const MEDIAPIPE_CAMERA = 'https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils@0.3.1675466862/camera_utils.min.js';
 
 // ponytail: modelComplexity: 1 stabilizes overlapping/moving hands; drop to 0 if CPU FPS < 20
 const HANDS_OPTIONS = {
@@ -345,8 +344,6 @@ export function useHandDetection({
 
     async function init() {
       try {
-        await loadScript(MEDIAPIPE_CAMERA);
-
         if (pipelineMode === 'holistic') {
           try {
             await loadScript(MEDIAPIPE_HOLISTIC_CDN);

@@ -33,7 +33,7 @@ class LowPassFilter {
   }
 }
 
-export class OneEuroFilter {
+class OneEuroFilter {
   constructor(minCutoff = 1.0, beta = 0.007, dCutoff = 1.0) {
     this.minCutoff = minCutoff;
     this.beta = beta;

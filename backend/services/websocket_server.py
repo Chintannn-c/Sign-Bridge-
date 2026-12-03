@@ -35,12 +35,14 @@ def _safe_float(val, default: float = 0.0) -> float:
 
 
 def handle_letter_prediction(translator, data):
+    mode = getattr(translator, 'mode', None)
     landmarks = data.get('landmarks')
     if not landmarks:
         return {
             'type': 'letter',
             'letter': '?',
             'confidence': 0.0,
+            'mode': mode,
             'rejected': True,
             'rejection_reason': 'missing_landmarks',
             'all_scores': {},
@@ -53,6 +55,7 @@ def handle_letter_prediction(translator, data):
                 'type': 'letter',
                 'letter': '?',
                 'confidence': 0.0,
+                'mode': mode,
                 'rejected': True,
                 'rejection_reason': 'idle_or_no_hands',
                 'all_scores': {},
@@ -63,6 +66,7 @@ def handle_letter_prediction(translator, data):
                 'letter': '?',
                 'confidence': 0.0,
                 'is_neutral': True,
+                'mode': mode,
                 'rejected': True,
                 'rejection_reason': 'neutral_base_gesture',
                 'all_scores': {},
@@ -72,6 +76,7 @@ def handle_letter_prediction(translator, data):
             'type': 'letter',
             'letter': '?',
             'confidence': 0.0,
+            'mode': mode,
             'rejected': True,
             'rejection_reason': 'invalid_payload',
             'all_scores': {},
@@ -93,11 +98,13 @@ def handle_letter_prediction(translator, data):
 
 
 def handle_word_prediction(word_recognizer, data):
+    mode = getattr(word_recognizer, 'mode', None) if word_recognizer else None
     if not word_recognizer or not getattr(word_recognizer, 'is_available', False):
         return {
             'type': 'word',
             'word': '?',
             'confidence': 0.0,
+            'mode': mode,
             'rejected': True,
             'rejection_reason': 'word_recognizer_unavailable',
             'all_scores': {},
@@ -109,6 +116,7 @@ def handle_word_prediction(word_recognizer, data):
             'type': 'word',
             'word': '?',
             'confidence': 0.0,
+            'mode': mode,
             'rejected': True,
             'rejection_reason': 'insufficient_frames',
             'all_scores': {},
@@ -121,6 +129,7 @@ def handle_word_prediction(word_recognizer, data):
                 'type': 'word',
                 'word': '?',
                 'confidence': 0.0,
+                'mode': mode,
                 'rejected': True,
                 'rejection_reason': 'no_hands_detected',
                 'all_scores': {},
@@ -130,6 +139,7 @@ def handle_word_prediction(word_recognizer, data):
             'type': 'word',
             'word': '?',
             'confidence': 0.0,
+            'mode': mode,
             'rejected': True,
             'rejection_reason': 'invalid_payload',
             'all_scores': {},

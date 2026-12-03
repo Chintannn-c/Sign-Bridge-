@@ -26,41 +26,13 @@ export function useISLTranslation() {
 
   const [isAutoDemo, setIsAutoDemo] = useState(false);
 
-  const [apiStatus, setApiStatus] = useState('disconnected');
-
   const scenarioIdxRef = useRef(0);
   const exchangeIdxRef = useRef(0);
   const timerRef = useRef(null);
 
-  // ─── Check Flask API Health ─────────────────────────────────────────────
-  const checkApiHealth = useCallback(async () => {
-    try {
-      const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 2000);
-      const res = await fetch(`${API_BASE}/health`, { signal: controller.signal });
-      clearTimeout(timeoutId);
-      if (res.ok) {
-        const data = await res.json();
-        setApiStatus('connected');
-        return data;
-      }
-      setApiStatus('disconnected');
-      return null;
-    } catch {
-      setApiStatus('disconnected');
-      return null;
-    }
+  useEffect(() => () => {
+    if (timerRef.current) clearInterval(timerRef.current);
   }, []);
-
-  // Check API status on mount and periodically
-  useEffect(() => {
-    checkApiHealth();
-    const interval = setInterval(checkApiHealth, 30000); // Every 30s
-    return () => {
-      clearInterval(interval);
-      if (timerRef.current) clearInterval(timerRef.current);
-    };
-  }, [checkApiHealth]);
 
   // ─── Core Message System ────────────────────────────────────────────────
   const addMessage = useCallback((sender, text) => {
@@ -127,79 +99,35 @@ export function useISLTranslation() {
   }, [addMessage]);
 
 
-  // ─── Send Text to Arduino Robotic Hands (Hardware actuation only) ───────
-  const sendToRobot = useCallback(async (text) => {
+  const postJson = useCallback(async (endpoint, payload) => {
     try {
-      const res = await fetch(`${API_BASE}/robot/sign`, {
+      const res = await fetch(`${API_BASE}${endpoint}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text })
+        body: JSON.stringify(payload)
       });
-
-      if (res.ok) {
-        return await res.json();
-      }
+      return res.ok ? await res.json() : null;
     } catch (e) {
-      console.warn('Robot sign API error:', e);
+      console.warn(`API ${endpoint} error:`, e);
+      return null;
     }
-    return null;
   }, []);
 
-  // ─── LLM API: Refine Raw ISL Text Buffer ──────────────────────────────
-  const refineWithLLM = useCallback(async (rawText) => {
-    if (!rawText || !rawText.trim()) return null;
-    try {
-      const res = await fetch(`${API_BASE}/llm/refine`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text: rawText.trim() })
-      });
-      if (res.ok) {
-        const data = await res.json();
-        return data; // { raw_text, refined_sentence, llm_provider, fallback_used }
-      }
-    } catch (e) {
-      console.warn('LLM refine API error:', e);
-    }
-    return null;
-  }, []);
-
-  // ─── LLM API: Simplify Speech for Robotic Hands ─────────────────────────
-  const simplifyWithLLM = useCallback(async (spokenText) => {
-    if (!spokenText || !spokenText.trim()) return null;
-    try {
-      const res = await fetch(`${API_BASE}/llm/simplify`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text: spokenText.trim() })
-      });
-      if (res.ok) {
-        const data = await res.json();
-        return data; // { original_speech, robot_keywords, llm_provider, fallback_used }
-      }
-    } catch (e) {
-      console.warn('LLM simplify API error:', e);
-    }
-    return null;
-  }, []);
+  const simplifyAndSign = useCallback(async (spokenText) => {
+    const trimmed = spokenText?.trim();
+    if (!trimmed) return;
+    const simplified = await postJson('/llm/simplify', { text: trimmed });
+    const rawKeywords = simplified?.robot_keywords || trimmed;
+    const textToSign = rawKeywords.toUpperCase().replace(/_/g, ' ').replace(/[^A-Z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
+    if (textToSign) await postJson('/robot/sign', { text: textToSign });
+  }, [postJson]);
 
   // ─── LLM API: Answer Specific User Question ─────────────────────────────
   const fetchAIAnswer = useCallback(async (userText) => {
     if (!userText || !userText.trim()) return null;
     const cleanQuery = userText.trim();
-    try {
-      const res = await fetch(`${API_BASE}/llm/answer`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text: cleanQuery })
-      });
-      if (res.ok) {
-        const data = await res.json();
-        if (data.answer) return data.answer;
-      }
-    } catch (e) {
-      console.warn('LLM answer API error:', e);
-    }
+    const data = await postJson('/llm/answer', { text: cleanQuery });
+    if (data?.answer) return data.answer;
 
     // Client-side smart fallback with word boundaries if API endpoint is unreachable
     const q = cleanQuery.toLowerCase();
@@ -229,7 +157,7 @@ export function useISLTranslation() {
       return "Nice to meet you too!";
     }
     return "Got it! How can I help with that?";
-  }, []);
+  }, [postJson]);
 
 
   // ─── DEMO MODE: Simulated Conversation ──────────────────────────────────
@@ -257,25 +185,16 @@ export function useISLTranslation() {
     if (timerRef.current) clearInterval(timerRef.current);
 
     if (sender === 'robot') {
-      // Path 2: Hearing desk staff voice input -> simplify -> robot hands fingerspelling
       addMessage('robot', cleanText);
       setRobotText(cleanText);
       setRobotStreamText('');
       setIsStreamingHuman(false);
       setIsStreamingRobot(false);
-
-      (async () => {
-        const simplified = await simplifyWithLLM(cleanText);
-        const rawKeywords = simplified?.robot_keywords || cleanText;
-        const textToSign = rawKeywords.toUpperCase().replace(/_/g, ' ').replace(/[^A-Z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
-        if (textToSign) {
-          sendToRobot(textToSign);
-        }
-      })();
+      simplifyAndSign(cleanText);
       return;
     }
 
-    // Path 1: Deaf user signed input -> AI response -> robot fingerspelling (parallel with typewriter)
+    // Path 1: Deaf user signed input -> AI response -> robot fingerspelling
     addMessage('human', cleanText);
     setHumanText(cleanText);
     setHumanStreamText('');
@@ -283,19 +202,11 @@ export function useISLTranslation() {
     setIsStreamingRobot(false);
 
     (async () => {
-      const fetchedAnswer = await fetchAIAnswer(cleanText);
-      const aiAnswer = fetchedAnswer || "Got it! How can I help with that?";
-
+      const aiAnswer = (await fetchAIAnswer(cleanText)) || "Got it! How can I help with that?";
       streamText('robot', aiAnswer);
-
-      const simplified = await simplifyWithLLM(aiAnswer);
-      const rawKeywords = simplified?.robot_keywords || aiAnswer;
-      const textToSign = rawKeywords.toUpperCase().replace(/_/g, ' ').replace(/[^A-Z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
-      if (textToSign) {
-        sendToRobot(textToSign);
-      }
+      await simplifyAndSign(aiAnswer);
     })();
-  }, [addMessage, fetchAIAnswer, streamText, simplifyWithLLM, sendToRobot]);
+  }, [addMessage, fetchAIAnswer, streamText, simplifyAndSign]);
 
 
   const clearAll = useCallback(() => {
@@ -366,13 +277,5 @@ export function useISLTranslation() {
     triggerNextHuman,
     triggerNextRobot,
     clearAll,
-
-    apiStatus,
-    checkApiHealth,
-    sendToRobot,
-
-    // LLM Fallback Engine API
-    refineWithLLM,
-    simplifyWithLLM,
   };
 }

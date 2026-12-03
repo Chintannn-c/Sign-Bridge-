@@ -5,13 +5,12 @@ Loads a trained model that classifies temporal sequences of
 30 MediaPipe landmark frames into whole ISL word labels (e.g., HELLO,
 NAMASTE, THANK_YOU).
 
-Supports PyTorch (.pt) CNN-BiLSTM / ST-GCN and Scikit-Learn/XGBoost (.pkl) artifacts.
+Supports PyTorch (.pt) CNN-BiLSTM / ST-GCN / Temporal Conformer artifacts.
 """
 
 import os
 import json
 import logging
-import pickle
 import threading
 import numpy as np
 
@@ -30,27 +29,27 @@ try:
 except ImportError:
     from services.feature_extractor import transform_to_kinetic_invariants, extract_word_two_stream_features
 
-try:
-    from ..models.st_gcn import STGCN_BiLSTM_WordClassifier
-    from ..models.cnn_bilstm import CNNBiLSTMWordClassifier
-    from ..models.temporal_conformer import TemporalConformerWordClassifier
-except (ImportError, ValueError):
+def _load_word_model_classes():
+    """Lazy-import PyTorch model classes so `import word_recognizer` stays fast."""
     try:
-        from models.st_gcn import STGCN_BiLSTM_WordClassifier
-        from models.cnn_bilstm import CNNBiLSTMWordClassifier
-        from models.temporal_conformer import TemporalConformerWordClassifier
+        from ..models.st_gcn import STGCN_BiLSTM_WordClassifier
+        from ..models.cnn_bilstm import CNNBiLSTMWordClassifier
+        from ..models.temporal_conformer import TemporalConformerWordClassifier
+        return STGCN_BiLSTM_WordClassifier, CNNBiLSTMWordClassifier, TemporalConformerWordClassifier
     except (ImportError, ValueError):
-        STGCN_BiLSTM_WordClassifier = None
-        CNNBiLSTMWordClassifier = None
-        TemporalConformerWordClassifier = None
+        try:
+            from models.st_gcn import STGCN_BiLSTM_WordClassifier
+            from models.cnn_bilstm import CNNBiLSTMWordClassifier
+            from models.temporal_conformer import TemporalConformerWordClassifier
+            return STGCN_BiLSTM_WordClassifier, CNNBiLSTMWordClassifier, TemporalConformerWordClassifier
+        except (ImportError, ValueError):
+            return None, None, None
 
 logger = logging.getLogger(__name__)
 
 MODEL_DIR = os.path.join(os.path.dirname(__file__), '..', 'models')
 CNN_LSTM_MODEL_PATH = os.path.join(MODEL_DIR, 'isl_cnn_lstm_word_model.pt')
 CNN_LSTM_META_PATH = os.path.join(MODEL_DIR, 'cnn_lstm_training_meta.json')
-PKL_MODEL_PATH = os.path.join(MODEL_DIR, 'isl_word_classifier.pkl')
-PKL_META_PATH = os.path.join(MODEL_DIR, 'word_training_meta.json')
 
 SEQUENCE_LENGTH = 30
 NUM_FEATURES = 126
@@ -110,7 +109,7 @@ class WordRecognizer:
     Supports PyTorch CNN-BiLSTM / ST-GCN and Scikit-Learn models.
     """
 
-    def __init__(self, min_motion_velocity: float = MIN_MOTION_VELOCITY):
+    def __init__(self, min_motion_velocity: float = MIN_MOTION_VELOCITY, eager_load: bool = True):
         self._lock = threading.Lock()
         self.min_motion_velocity = min_motion_velocity
         self.model = None
@@ -120,7 +119,8 @@ class WordRecognizer:
         self.labels = []
         self.input_dim = NUM_FEATURES
         self.is_available = False
-        self._load()
+        if eager_load:
+            self._load()
 
     def _make_rejected_result(
         self,
@@ -158,6 +158,7 @@ class WordRecognizer:
             if os.path.exists(CNN_LSTM_MODEL_PATH):
                 try:
                     import torch
+                    STGCN_BiLSTM_WordClassifier, CNNBiLSTMWordClassifier, TemporalConformerWordClassifier = _load_word_model_classes()
                     checkpoint = torch.load(CNN_LSTM_MODEL_PATH, map_location='cpu', weights_only=True)
                     m_type = checkpoint.get('model_type', 'cnn_bilstm')
 
@@ -257,22 +258,6 @@ class WordRecognizer:
                 except Exception as e:
                     logger.warning("Failed to load CNN-BiLSTM word model: %s", e, exc_info=True)
 
-            # 2. Try Scikit-Learn/XGBoost sequence model (.pkl)
-            if not loaded_available and os.path.exists(PKL_MODEL_PATH):
-                try:
-                    with open(PKL_MODEL_PATH, 'rb') as f:
-                        loaded_model = pickle.load(f)
-                    if os.path.exists(PKL_META_PATH):
-                        with open(PKL_META_PATH, 'r', encoding='utf-8') as f:
-                            loaded_metadata = json.load(f)
-                    loaded_labels = loaded_metadata.get('labels', [])
-                    loaded_mode = 'sklearn'
-                    loaded_available = True
-                    logger.info("Loaded Sequence Word Classifier from %s (%d classes)",
-                                PKL_MODEL_PATH, len(loaded_labels))
-                except Exception as e:
-                    logger.warning("Failed to load PKL word model: %s", e, exc_info=True)
-
             if loaded_available:
                 self.model = loaded_model
                 self.mode = loaded_mode
@@ -340,31 +325,7 @@ class WordRecognizer:
                 labels = list(self.labels)
                 input_dim = getattr(self, 'input_dim', NUM_FEATURES)
 
-            if mode == 'sklearn':
-                norm_arr = normalize_landmarks_batch(arr)
-                if norm_arr is None:
-                    return self._make_rejected_result("normalization_failed", motion_velocity=motion_velocity)
-                flat_in = norm_arr.flatten().reshape(1, -1)
-                raw_model_probs = model.predict_proba(flat_in)[0]
-
-                if hasattr(model, 'classes_'):
-                    classes = list(model.classes_)
-                    if len(classes) == len(labels) and classes == labels:
-                        raw_probs = raw_model_probs
-                    elif set(classes).issubset(set(labels)):
-                        label_to_prob = {cls: prob for cls, prob in zip(classes, raw_model_probs)}
-                        raw_probs = np.array([label_to_prob.get(lbl, 0.0) for lbl in labels], dtype=np.float32)
-                    else:
-                        logger.error("Sklearn model.classes_ does not match configured labels")
-                        return self._make_rejected_result("label_alignment_error", motion_velocity=motion_velocity)
-                else:
-                    raw_probs = raw_model_probs
-
-                if len(raw_probs) != len(labels):
-                    logger.error("Probability length %d does not match label count %d", len(raw_probs), len(labels))
-                    return self._make_rejected_result("label_length_mismatch", motion_velocity=motion_velocity)
-
-            elif mode in ('temporal_conformer', 'cnn_lstm', 'stgcn_bilstm'):
+            if mode in ('temporal_conformer', 'cnn_lstm', 'stgcn_bilstm'):
                 import torch
                 if mode == 'temporal_conformer' or (feature_mode == 'two_stream_252d' and input_dim == 252):
                     two_stream = extract_word_two_stream_features(arr)
