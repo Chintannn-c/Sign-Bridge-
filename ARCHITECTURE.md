@@ -39,7 +39,7 @@ SignBridge is an assistive two-way communication kiosk bridging Indian Sign Lang
 
 - **Splash & Deferred Mount** ([SignBridgeSplash.jsx](src/components/SignBridgeSplash.jsx), [App.jsx](src/App.jsx)): Uniform `4.0s` compositor-only (`transform` + `opacity`) reveal (`is-lite` simplifies layers on constrained devices without changing duration); `SignBridgeKiosk` mounts underneath at `70%` (`2.8s`) while hidden with `content-visibility: auto`.
 - **Tracking & Overlay** ([useHandDetection.js](src/hooks/useHandDetection.js), [HandTrackingOverlay.jsx](src/components/SignLanguageAssistant/HandTrackingOverlay.jsx)): Uses `requestVideoFrameCallback` sync, One-Euro smoothing (`LandmarkSmoother`) with `4`-frame occlusion coasting, and `rawLandmarksRef` zero-lag canvas rendering.
-- **State Machine & UI** ([useGestureRecognition.js](src/hooks/useGestureRecognition.js), [HumanPanel.jsx](src/components/HumanPanel.jsx), [RobotPanel.jsx](src/components/RobotPanel.jsx)): Manual Send is default (`autoSendEnabled = false`); live buffer, lazy-loaded `GestureReferenceSheet`, Web Speech TTS, and voice/keyboard inputs.
+- **State Machine & UI** ([useGestureRecognition.js](src/hooks/useGestureRecognition.js), [HumanPanel.jsx](src/components/HumanPanel.jsx), [RobotPanel.jsx](src/components/RobotPanel.jsx)): Manual Send is default (`autoSendEnabled = false`); live buffer, Web Speech TTS, and voice/keyboard inputs.
 - **Dev Demo Hotkeys** (`Space`, `H`/`1`, `R`/`2`, `C` in dev or with `Alt`; `F` for fullscreen camera).
 
 ---

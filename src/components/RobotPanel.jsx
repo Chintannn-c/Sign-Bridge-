@@ -1,8 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { Trash2, Bot, User, ChevronDown, Keyboard, Send, BookOpen, Eye, EyeOff, Mic, MicOff } from 'lucide-react';
-const GestureReferenceSheet = React.lazy(() =>
-  import('./GestureReferenceSheet').then(m => ({ default: m.GestureReferenceSheet }))
-);
+import { Trash2, Bot, User, ChevronDown, Keyboard, Send, Eye, EyeOff, Mic, MicOff } from 'lucide-react';
 
 const MessageBubble = React.memo(({ msg }) => {
   const isHuman = msg.sender === 'human';
@@ -38,7 +35,6 @@ export const RobotPanel = React.memo(({
 }) => {
   const [inputVal, setInputVal] = useState('');
   const [showKeyboard, setShowKeyboard] = useState(false);
-  const [isSheetOpen, setIsSheetOpen] = useState(false);
   const [showActions, setShowActions] = useState(true);
   const [showScrollBottom, setShowScrollBottom] = useState(false);
   const [isListening, setIsListening] = useState(false);
@@ -140,7 +136,7 @@ export const RobotPanel = React.memo(({
 
   return (
     <div
-      className={`panel-card right-card ${isActive ? 'active-panel' : ''} ${isSheetOpen ? 'has-split-sheet' : ''}`}
+      className={`panel-card right-card ${isActive ? 'active-panel' : ''}`}
     >
       {/* Card Header Strip */}
       <div className="card-header">
@@ -165,13 +161,6 @@ export const RobotPanel = React.memo(({
               className="sb-fade-in"
               style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}
             >
-              <button
-                className={`chat-action-btn ${isSheetOpen ? 'is-active-toggle' : ''}`}
-                onClick={() => setIsSheetOpen(prev => !prev)}
-                title={isSheetOpen ? 'Hide Gesture Guide' : 'Learn Gestures'}
-              >
-                <BookOpen size={15} />
-              </button>
               <button
                 className={`chat-action-btn ${showKeyboard ? 'is-active-toggle' : ''}`}
                 onClick={() => setShowKeyboard(prev => !prev)}
@@ -213,7 +202,7 @@ export const RobotPanel = React.memo(({
 
 
       {/* Chat UI Thread Container */}
-      <div className={`chat-thread-container ${isSheetOpen ? 'is-split-thread' : ''}`}>
+      <div className="chat-thread-container">
         {/* Scrollable Conversation Messages List */}
         <div
           className="chat-messages-scroll"
@@ -427,18 +416,6 @@ export const RobotPanel = React.memo(({
             </div>
         )}
       </div>
-
-      {/* Embedded In-Card Gesture Reference Panel (Splits Right Panel into top/bottom half) */}
-      {isSheetOpen && (
-        <React.Suspense fallback={null}>
-          <GestureReferenceSheet
-            isOpen={isSheetOpen}
-            onClose={() => setIsSheetOpen(false)}
-            onSimulateGesture={onSendMessage}
-            isEmbedded={true}
-          />
-        </React.Suspense>
-      )}
     </div>
   );
 });
