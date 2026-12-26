@@ -250,6 +250,13 @@ class BaseLLMManager:
     provider_tag: str = "LLM"
     provider_display: str = "LLM"
     max_backoff: float = 8.0
+    _logger: logging.Logger = logging.getLogger("SignBridge.LLM")
+    key_manager: BaseKeyManager
+    max_retries: int = 3
+    max_model_fallbacks: int = 4
+
+    def _call_sdk(self, *args: Any, **kwargs: Any) -> str:
+        raise NotImplementedError("Subclasses must implement _call_sdk")
 
     def is_available(self) -> bool:
         return len(self.key_manager.get_available_keys()) > 0
