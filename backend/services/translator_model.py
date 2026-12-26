@@ -193,33 +193,28 @@ class TranslatorModel:
         self.hybrid_xgb_weight = self.HYBRID_XGB_WEIGHT
         self.hybrid_stgcn_weight = self.HYBRID_STGCN_WEIGHT
         self.hybrid_temperature = self.HYBRID_TEMPERATURE
-        self.mendeley_ref = {}
         self.metadata = {}
+        self.xgb_feature_mode = 'geometric_invariants_208d'
         self.centroid_validator = CentroidValidator()
         if eager_load:
             self._load()
 
     def _load(self):
-        """Attempt to load trained models; fall back to heuristic.
+        """Attempt to load trained models; swap references atomically on completion.
 
         Loading priority:
           1. Hybrid Ensemble (ST-GCN + XGBoost) — Best calibration & geometric fidelity
           2. ST-GCN standalone (.pt)
           3. XGBoost standalone (.pkl)
-          4. Keras (.h5)
-          5. Heuristic — rule-based geometric matching
+          4. Disabled — no trained alphabet models found
         """
-        # Reset state on load/reload (ponytail: prevent stale state leakage)
-        self.stgcn_model = None
-        self.xgb_model = None
-        self.model = None
-        self.mode = 'loading'
-        self.xgb_feature_mode = 'geometric_invariants_208d'
-        self.hybrid_xgb_weight = self.HYBRID_XGB_WEIGHT
-        self.hybrid_stgcn_weight = self.HYBRID_STGCN_WEIGHT
-        self.hybrid_temperature = self.HYBRID_TEMPERATURE
-        self.metadata = {}
-        self.mendeley_ref = {}
+        stgcn_model = None
+        xgb_model = None
+        xgb_feature_mode = 'geometric_invariants_208d'
+        hybrid_xgb_weight = self.HYBRID_XGB_WEIGHT
+        hybrid_stgcn_weight = self.HYBRID_STGCN_WEIGHT
+        hybrid_temperature = self.HYBRID_TEMPERATURE
+        metadata = {}
 
         # Load ST-GCN if available
         if os.path.exists(STGCN_MODEL_PATH):
@@ -229,10 +224,10 @@ class TranslatorModel:
 
                 if os.path.exists(STGCN_META_PATH):
                     with open(STGCN_META_PATH, 'r', encoding='utf-8') as f:
-                        self.metadata = json.load(f)
+                        metadata = json.load(f)
 
                 checkpoint = torch.load(STGCN_MODEL_PATH, map_location='cpu', weights_only=True)
-                labels = (checkpoint.get('labels') if isinstance(checkpoint, dict) else None) or self.metadata.get('labels', [c for c in ISL_LABELS if c.isalpha()])
+                labels = (checkpoint.get('labels') if isinstance(checkpoint, dict) else None) or metadata.get('labels', [c for c in ISL_LABELS if c.isalpha()])
                 pooling = checkpoint.get('pooling', 'mean') if isinstance(checkpoint, dict) else 'mean'
                 st_model = STGCNHandClassifier(num_classes=len(labels), pooling=pooling)
                 if isinstance(checkpoint, dict) and 'model_state_dict' in checkpoint:
@@ -240,7 +235,7 @@ class TranslatorModel:
                 else:
                     st_model.load_state_dict(checkpoint)
                 st_model.eval()
-                self.stgcn_model = st_model
+                stgcn_model = st_model
                 logger.info(f"Loaded ST-GCN Kinematic Graph model from {STGCN_MODEL_PATH} (pooling={pooling})")
             except Exception as e:
                 logger.warning(f"Failed to load ST-GCN model: {e}")
@@ -249,70 +244,78 @@ class TranslatorModel:
         if os.path.exists(XGB_MODEL_PATH):
             try:
                 with open(XGB_MODEL_PATH, 'rb') as f:
-                    self.xgb_model = pickle.load(f)
+                    xgb_model = pickle.load(f)
                 if os.path.exists(XGB_META_PATH):
                     with open(XGB_META_PATH, 'r', encoding='utf-8') as f:
                         xgb_meta = json.load(f)
-                    self.xgb_feature_mode = xgb_meta.get('feature_name', 'geometric_invariants_208d')
-                    if not self.metadata:
-                        self.metadata = xgb_meta
-                logger.info(f"Loaded XGBoost model from {XGB_MODEL_PATH} (features={self.xgb_feature_mode})")
+                    xgb_feature_mode = xgb_meta.get('feature_name', 'geometric_invariants_208d')
+                    if not metadata:
+                        metadata = xgb_meta
+                logger.info(f"Loaded XGBoost model from {XGB_MODEL_PATH} (features={xgb_feature_mode})")
             except Exception as e:
                 logger.warning(f"Failed to load XGBoost model: {e}")
 
         # Determine best operating mode and bind truthful metadata
-        if self.stgcn_model is not None and self.xgb_model is not None:
-            self.mode = 'hybrid_ensemble'
-            self.model = self.stgcn_model
+        model = None
+        mode = 'disabled'
+        if stgcn_model is not None and xgb_model is not None:
+            mode = 'hybrid_ensemble'
+            model = stgcn_model
             if os.path.exists(HYBRID_META_PATH):
                 with open(HYBRID_META_PATH, 'r', encoding='utf-8') as f:
-                    self.metadata = json.load(f)
-                weights = self.metadata.get('weights', {}) if isinstance(self.metadata, dict) else {}
+                    metadata = json.load(f)
+                weights = metadata.get('weights', {}) if isinstance(metadata, dict) else {}
                 if isinstance(weights, dict):
-                    self.hybrid_xgb_weight = float(weights.get('xgb', self.HYBRID_XGB_WEIGHT))
-                    self.hybrid_stgcn_weight = float(weights.get('stgcn', self.HYBRID_STGCN_WEIGHT))
-                    self.hybrid_temperature = float(weights.get('temperature', self.HYBRID_TEMPERATURE))
+                    hybrid_xgb_weight = float(weights.get('xgb', self.HYBRID_XGB_WEIGHT))
+                    hybrid_stgcn_weight = float(weights.get('stgcn', self.HYBRID_STGCN_WEIGHT))
+                    hybrid_temperature = float(weights.get('temperature', self.HYBRID_TEMPERATURE))
             elif os.path.exists(XGB_META_PATH):
                 with open(XGB_META_PATH, 'r', encoding='utf-8') as f:
-                    self.metadata = json.load(f)
+                    metadata = json.load(f)
             logger.info("Sign-Bridge Alphabet Engine initialized in CALIBRATED HYBRID ENSEMBLE mode (ST-GCN + XGBoost).")
-            return
-        elif self.stgcn_model is not None:
-            self.mode = 'stgcn'
-            self.model = self.stgcn_model
+        elif stgcn_model is not None:
+            mode = 'stgcn'
+            model = stgcn_model
             if os.path.exists(STGCN_META_PATH):
                 with open(STGCN_META_PATH, 'r', encoding='utf-8') as f:
-                    self.metadata = json.load(f)
+                    metadata = json.load(f)
             logger.info("Sign-Bridge Alphabet Engine initialized in ST-GCN mode.")
-            return
-        elif self.xgb_model is not None:
-            self.mode = 'xgboost'
-            self.model = self.xgb_model
+        elif xgb_model is not None:
+            mode = 'xgboost'
+            model = xgb_model
             if os.path.exists(XGB_META_PATH):
                 with open(XGB_META_PATH, 'r', encoding='utf-8') as f:
-                    self.metadata = json.load(f)
+                    metadata = json.load(f)
             logger.info("Sign-Bridge Alphabet Engine initialized in XGBoost mode.")
-            return
+        else:
+            logger.warning("No trained alphabet models found. Alphabet translation disabled.")
 
-        logger.warning("No trained alphabet models found. Alphabet translation disabled.")
-        self.mode = 'disabled'
+        centroid_validator = CentroidValidator()
+
+        # Publish all reloaded state together only after disk loading succeeds
+        self.stgcn_model = stgcn_model
+        self.xgb_model = xgb_model
+        self.model = model
+        self.xgb_feature_mode = xgb_feature_mode
+        self.hybrid_xgb_weight = hybrid_xgb_weight
+        self.hybrid_stgcn_weight = hybrid_stgcn_weight
+        self.hybrid_temperature = hybrid_temperature
+        self.metadata = metadata
+        self.centroid_validator = centroid_validator
+        self.mode = mode
 
     def predict(self, landmarks, body_anchors=None):
         """
-        Predict the ISL letter from a set of hand landmarks with optional Holistic body anchors.
+        Predict the ISL letter from a set of hand landmarks.
         """
-        if self.mode == 'hybrid_ensemble':
-            res = self._predict_hybrid_ensemble(landmarks)
-        elif self.mode == 'stgcn' and self.model is not None:
-            res = self._predict_stgcn(landmarks)
-        elif self.mode == 'xgboost' and self.model is not None:
-            res = self._predict_xgb(landmarks)
-        else:
-            res = self._invalid_input_result(self.mode or 'disabled')
-
-        if body_anchors and isinstance(res, dict):
-            res['holistic_anchored'] = True
-        return res
+        mode = self.mode
+        if mode == 'hybrid_ensemble':
+            return self._predict_hybrid_ensemble(landmarks)
+        if mode == 'stgcn' and self.model is not None:
+            return self._predict_stgcn(landmarks)
+        if mode == 'xgboost' and self.model is not None:
+            return self._predict_xgb(landmarks)
+        return self._invalid_input_result(mode or 'disabled')
 
     def _predict_hybrid_ensemble(self, landmarks):
         """Run inference through the calibrated ST-GCN + XGBoost Hybrid Ensemble."""
@@ -339,16 +342,20 @@ class TranslatorModel:
 
             feat_fn = extract_palm_aligned_features if self.xgb_feature_mode == 'palm_aligned_208d' else extract_features
 
-            # 1. Primary orientation pass (both models evaluated on original input)
+            # 1. Primary orientation pass: skip CPU ST-GCN when dominant XGBoost is already confident
             feat_primary = feat_fn(arr_norm)
             probs_xgb = self.xgb_model.predict_proba(feat_primary)[0]
 
-            tensor_in = torch.tensor(arr_norm, dtype=torch.float32)
-            with torch.no_grad():
-                logits = self.stgcn_model(tensor_in)
-                probs_stgcn = torch.softmax(logits / self.hybrid_temperature, dim=1).numpy()[0]
+            # ponytail: fast-path only when ST-GCN weight <= 0.15; lower threshold if ST-GCN disagrees on edge letters
+            if float(np.max(probs_xgb)) >= 0.85 and self.hybrid_stgcn_weight <= 0.15:
+                probs_primary = probs_xgb
+            else:
+                tensor_in = torch.tensor(arr_norm, dtype=torch.float32)
+                with torch.no_grad():
+                    logits = self.stgcn_model(tensor_in)
+                    probs_stgcn = torch.softmax(logits / self.hybrid_temperature, dim=1).numpy()[0]
 
-            probs_primary = (self.hybrid_xgb_weight * probs_xgb) + (self.hybrid_stgcn_weight * probs_stgcn)
+                probs_primary = (self.hybrid_xgb_weight * probs_xgb) + (self.hybrid_stgcn_weight * probs_stgcn)
             conf_primary = float(np.max(probs_primary))
 
             # 2. Only evaluate swapped pass if primary confidence is uncertain (< 0.55, or < 0.65 for single-hand)
@@ -522,7 +529,7 @@ class TranslatorModel:
         """Run inference through the trained XGBoost model."""
         model = self.xgb_model or self.model
         if model is None or not hasattr(model, 'predict_proba'):
-            return self._invalid_input_result('stgcn')
+            return self._invalid_input_result('xgboost')
 
         try:
             arr = validate_landmark_array(landmarks)
@@ -628,7 +635,7 @@ class TranslatorModel:
             return self._invalid_input_result('xgboost')
         except Exception as e:
             logger.error(f"XGBoost prediction failed: {e}")
-            return self._invalid_input_result('stgcn')
+            return self._invalid_input_result('xgboost')
 
     @staticmethod
     def _invalid_input_result(mode):
@@ -654,8 +661,14 @@ class TranslatorModel:
         else:
             model_path = MODEL_PATH
 
-        labels = [c for c in ISL_LABELS if c.isalpha()] if self.mode in ('xgboost', 'hybrid_ensemble', 'stgcn') else ISL_LABELS
+        default_labels = [c for c in ISL_LABELS if c.isalpha()] if self.mode in ('xgboost', 'hybrid_ensemble', 'stgcn') else ISL_LABELS
+        labels = self.metadata.get('labels') or default_labels
         metrics = self.metadata.get('metrics', {})
+        feature_name = (
+            getattr(self, 'xgb_feature_mode', f'geometric_invariants_{NUM_EXTRACTED_FEATURES}d')
+            if self.mode in ('xgboost', 'hybrid_ensemble')
+            else 'wrist_center_scale_v1'
+        )
 
         return {
             'mode': self.mode,
@@ -664,10 +677,9 @@ class TranslatorModel:
             'num_classes': len(labels),
             'input_features': NUM_RAW_FEATURES,
             'estimator_features': NUM_EXTRACTED_FEATURES if self.mode in ('xgboost', 'hybrid_ensemble') else NUM_RAW_FEATURES,
-            'feature_name': f'geometric_invariants_{NUM_EXTRACTED_FEATURES}d' if self.mode in ('xgboost', 'hybrid_ensemble') else 'wrist_center_scale_v1',
+            'feature_name': feature_name,
             'validation_accuracy': metrics.get('val_accuracy', self.metadata.get('val_accuracy')),
             'test_accuracy': metrics.get('test_accuracy'),
             'test_macro_f1': metrics.get('test_macro_f1'),
             'model_type': self.metadata.get('model_type', self.mode),
-            'mendeley_letters': list(self.mendeley_ref.keys()),
         }

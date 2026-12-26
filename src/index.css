@@ -14,13 +14,6 @@
   --card-shadow-active: 0 20px 40px -10px rgba(110, 127, 107, 0.2), 0 8px 16px -6px rgba(110, 127, 107, 0.1);
   --font-family: 'Poppins', 'Inter', system-ui, -apple-system, sans-serif;
   --font-mono: 'JetBrains Mono', monospace;
-
-  /* Motion tokens (design-engineering): compositor-only curves & UI durations */
-  --ease-out-quart: cubic-bezier(0.25, 1, 0.5, 1);
-  --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
-  --ease-out-strong: cubic-bezier(0.23, 1, 0.32, 1);
-  --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
-  --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
 }
 
 * {
@@ -122,27 +115,14 @@ html, body, #root {
   flex-shrink: 0;
 }
 
-/* Active Listening Pulse Dot */
+/* Active Listening Dot */
 .listening-dot {
   width: 10px;
   height: 10px;
   border-radius: 50%;
   background-color: var(--accent-sage);
-  box-shadow: 0 0 10px var(--accent-sage);
-  animation: pulse-sage 1.6s infinite ease-in-out;
+  animation: sb-pulse 1.6s infinite ease-in-out;
   flex-shrink: 0;
-}
-
-
-@keyframes pulse-sage {
-  0%, 100% {
-    opacity: 1;
-    transform: scale(1);
-  }
-  50% {
-    opacity: 0.35;
-    transform: scale(0.85);
-  }
 }
 
 /* Human Card Body Layout */
@@ -239,18 +219,7 @@ html, body, #root {
   z-index: 50;
   max-width: 90vw;
   box-sizing: border-box;
-  animation: hudFadeUp 0.25s cubic-bezier(0.16, 1, 0.3, 1);
-}
-
-@keyframes hudFadeUp {
-  from {
-    opacity: 0;
-    transform: translate(-50%, 12px);
-  }
-  to {
-    opacity: 1;
-    transform: translate(-50%, 0);
-  }
+  animation: sb-hud-in var(--motion-slow) var(--ease-out-expo);
 }
 
 .fullscreen-hud-main {
@@ -307,12 +276,7 @@ html, body, #root {
 .fullscreen-hud-cursor {
   color: var(--accent-camel);
   font-weight: 300;
-  animation: blink-cursor 1s step-start infinite;
-}
-
-@keyframes blink-cursor {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0; }
+  animation: sb-blink 1s step-start infinite;
 }
 
 .fullscreen-hud-placeholder {
@@ -339,7 +303,7 @@ html, body, #root {
   font-weight: 600;
   cursor: pointer;
   border: none;
-  transition: transform 120ms var(--ease-out-expo), background-color 160ms var(--ease-out-quart), color 160ms var(--ease-out-quart);
+  transition: var(--transition-control);
 }
 
 .fullscreen-action-btn.btn-clear {
@@ -382,7 +346,7 @@ html, body, #root {
   font-size: 0.75rem;
   font-weight: 600;
   cursor: pointer;
-  transition: transform 120ms var(--ease-out-expo), background-color 160ms var(--ease-out-quart), border-color 160ms var(--ease-out-quart);
+  transition: var(--transition-control);
   white-space: nowrap;
   flex-shrink: 0;
 }
@@ -455,7 +419,7 @@ html, body, #root {
   align-items: center;
   justify-content: center;
   cursor: pointer;
-  transition: transform 120ms var(--ease-out-expo), background-color 150ms var(--ease-out-quart), border-color 150ms var(--ease-out-quart), color 150ms var(--ease-out-quart);
+  transition: var(--transition-control);
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
   padding: 0;
 }
@@ -578,7 +542,7 @@ html, body, #root {
   align-items: center;
   gap: 0.4rem;
   z-index: 25;
-  transition: transform 120ms var(--ease-out-expo), background-color 160ms var(--ease-out-quart);
+  transition: var(--transition-control);
 }
 
 .turn-on-cam-btn:hover {
@@ -595,12 +559,7 @@ html, body, #root {
   margin-left: 0.2rem;
   vertical-align: middle;
   border-radius: 2px;
-  animation: blink-sage 0.9s infinite;
-}
-
-@keyframes blink-sage {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0; }
+  animation: sb-blink 0.9s infinite;
 }
 
 /* Finger-spelling letter tiles for Robot Feed */
@@ -663,7 +622,7 @@ html, body, #root {
   cursor: pointer;
   white-space: nowrap;
   flex-shrink: 0;
-  transition: transform 120ms var(--ease-out-expo), background-color 160ms var(--ease-out-quart), border-color 160ms var(--ease-out-quart), color 160ms var(--ease-out-quart);
+  transition: var(--transition-control);
 }
 
 
@@ -733,13 +692,8 @@ html, body, #root {
   border: none;
   box-shadow: 0 6px 16px -2px rgba(110, 127, 107, 0.4);
   cursor: pointer;
-  transition: transform 120ms var(--ease-out-expo), background-color 160ms var(--ease-out-quart);
-  animation: bounceUp 0.25s var(--ease-out-strong);
-}
-
-@keyframes bounceUp {
-  from { opacity: 0; transform: translateY(8px); }
-  to { opacity: 1; transform: translateY(0); }
+  transition: var(--transition-control);
+  animation: sb-fade-up var(--motion-slow) var(--ease-out-strong);
 }
 
 .scroll-bottom-btn:hover {
@@ -752,12 +706,7 @@ html, body, #root {
   gap: 0.65rem;
   align-items: flex-start;
   max-width: 85%;
-  animation: fadeInMsg 0.25s ease-out;
-}
-
-@keyframes fadeInMsg {
-  from { opacity: 0; transform: translateY(6px); }
-  to { opacity: 1; transform: translateY(0); }
+  animation: sb-fade-up var(--motion-slow) ease-out;
 }
 
 .chat-bubble-row.row-human {
@@ -883,15 +832,6 @@ html, body, #root {
   border-color: var(--accent-sage);
 }
 
-.spin {
-  animation: spin 1s linear infinite;
-}
-
-@keyframes spin {
-  from { transform: rotate(0deg); }
-  to { transform: rotate(360deg); }
-}
-
 /* ═══════════════════════════════════════════════════════════════════════════
    UNIFIED MESSAGE DRAFT COMPOSER (HumanPanel & SentenceBuilder)
    ═══════════════════════════════════════════════════════════════════════════ */
@@ -944,7 +884,7 @@ html, body, #root {
   color: var(--text-espresso);
   cursor: pointer;
   margin-left: 0.25rem;
-  transition: transform 120ms var(--ease-out-expo), background-color 150ms var(--ease-out-quart);
+  transition: var(--transition-control);
 }
 
 .draft-pill-cancel-btn:hover {
@@ -999,12 +939,7 @@ html, body, #root {
 .draft-last-char {
   display: inline-block;
   color: var(--accent-sage);
-  animation: char-pop 0.25s cubic-bezier(0.16, 1, 0.3, 1);
-}
-
-@keyframes char-pop {
-  0% { transform: scale(1.25); opacity: 0.8; }
-  100% { transform: scale(1); opacity: 1; }
+  animation: sb-char-pop var(--motion-slow) var(--ease-out-expo);
 }
 
 .draft-cursor {
@@ -1015,12 +950,7 @@ html, body, #root {
   margin-left: 3px;
   vertical-align: middle;
   border-radius: 1px;
-  animation: draft-cursor-blink 1s infinite;
-}
-
-@keyframes draft-cursor-blink {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0; }
+  animation: sb-blink 1s infinite;
 }
 
 /* Inline typing form */
@@ -1036,11 +966,26 @@ html, body, #root {
   width: 100%;
 }
 
+/* Accessible keyboard focus ring matching SignBridge palette */
+:where(button, a, input, textarea, [tabindex]):focus-visible {
+  outline: 2px solid var(--accent-sage);
+  outline-offset: 2px;
+}
+
+button.draft-placeholder-text {
+  background: transparent;
+  border: none;
+  padding: 0;
+  width: 100%;
+  text-align: left;
+  font-family: inherit;
+  cursor: text;
+}
+
 .draft-input-field {
   flex: 1;
   border: none;
   background: transparent;
-  outline: none;
   font-size: 0.95rem;
   color: var(--text-espresso);
   font-family: var(--font-family);
@@ -1058,13 +1003,12 @@ html, body, #root {
   align-items: center;
   justify-content: center;
   cursor: pointer;
-  transition: transform 120ms var(--ease-out-expo), background-color 160ms var(--ease-out-quart), opacity 160ms ease-out;
+  transition: var(--transition-control);
   flex-shrink: 0;
 }
 
 .draft-input-send-btn:hover:not(:disabled) {
   background: var(--accent-sage-hover);
-  transform: scale(1.05);
 }
 
 .draft-input-send-btn:disabled {
@@ -1122,7 +1066,7 @@ html, body, #root {
   background: var(--ui-white);
   color: var(--text-espresso);
   cursor: pointer;
-  transition: transform 120ms var(--ease-out-expo), background-color 160ms var(--ease-out-quart), border-color 160ms var(--ease-out-quart), color 160ms var(--ease-out-quart);
+  transition: var(--transition-control);
   box-shadow: 0 1px 3px rgba(45, 42, 38, 0.04);
 }
 
@@ -1190,15 +1134,14 @@ html, body, #root {
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: #10b981;
-  box-shadow: 0 0 6px #10b981;
+  background: var(--accent-sage);
 }
 
 /* ─────────────────────────────────────────────────────────────────────────
    RICH MICRO-ANIMATIONS: Waveforms, HUD Badges, and Shockwave FX
    ───────────────────────────────────────────────────────────────────────── */
 
-/* Robot Speaking Waveform (Indigo/Blue digital voice pulse) */
+/* Robot Speaking Waveform (matched to SignBridge sage palette) */
 .robot-waveform-equalizer {
   display: inline-flex;
   align-items: center;
@@ -1210,19 +1153,14 @@ html, body, #root {
 .robot-wave-bar {
   width: 3px;
   border-radius: 9999px;
-  background: linear-gradient(180deg, #6366f1 0%, #3b82f6 100%);
-  animation: robot-wave-pulse 0.9s ease-in-out infinite alternate;
+  background: var(--accent-sage);
+  animation: sb-wave-pulse 0.9s ease-in-out infinite alternate;
 }
 
 .robot-wave-bar:nth-child(1) { height: 5px; animation-delay: 0.05s; }
 .robot-wave-bar:nth-child(2) { height: 13px; animation-delay: 0.25s; }
 .robot-wave-bar:nth-child(3) { height: 16px; animation-delay: 0.1s; }
 .robot-wave-bar:nth-child(4) { height: 8px; animation-delay: 0.3s; }
-
-@keyframes robot-wave-pulse {
-  0% { transform: scaleY(0.25); opacity: 0.5; }
-  100% { transform: scaleY(1.1); opacity: 1.0; }
-}
 
 /* Camera HUD Badge Neon Glow Animation */
 /* Camera HUD Badge: compact, centered at bottom */
@@ -1249,13 +1187,7 @@ html, body, #root {
   background: rgba(111, 138, 104, 0.95);
   border: 1px solid rgba(255, 255, 255, 0.45);
   box-shadow: 0 0 22px rgba(111, 138, 104, 0.65), 0 4px 16px rgba(0, 0, 0, 0.35);
-  animation: sage-lock-pop 220ms var(--ease-spring) both;
-}
-
-@keyframes sage-lock-pop {
-  0% { transform: translateX(-50%) scale(0.9); }
-  60% { transform: translateX(-50%) scale(1.06); }
-  100% { transform: translateX(-50%) scale(1); }
+  animation: sb-lock-pop 220ms var(--ease-spring) both;
 }
 
 .detected-sign-label {
@@ -1414,36 +1346,6 @@ html, body, #root {
   transform: scaleX(-1);
 }
 
-@keyframes sb-fade-in {
-  from { opacity: 0; }
-  to { opacity: 1; }
-}
-
-@keyframes sb-fade-up {
-  from { opacity: 0; transform: translateY(8px) scale(0.97); }
-  to { opacity: 1; transform: translateY(0) scale(1); }
-}
-
-@keyframes sb-pop-in {
-  from { opacity: 0; transform: scale(0.95); }
-  to { opacity: 1; transform: scale(1); }
-}
-
-@keyframes sb-hud-in {
-  from { opacity: 0; transform: translateX(-50%) translateY(10px) scale(0.92); }
-  to { opacity: 1; transform: translateX(-50%) translateY(0) scale(1); }
-}
-
-@keyframes hud-opacity-pulse {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0.55; }
-}
-
-.sb-fade-in { animation: sb-fade-in 160ms ease-out both; }
-.sb-fade-up { animation: sb-fade-up 200ms var(--ease-out-strong) both; }
-.sb-pop-in { animation: sb-pop-in 220ms var(--ease-out-strong) both; }
-.sb-hud-in { animation: sb-hud-in 220ms var(--ease-out-strong) both; }
-
 .gesture-debug-hud,
 .draft-status-pill.countdown-pill,
 .hud-countdown-badge {
@@ -1452,13 +1354,13 @@ html, body, #root {
 
 .hud-countdown-badge {
   font-size: 0.72rem;
-  color: #a78bfa;
-  background: rgba(167, 139, 250, 0.15);
+  color: var(--bg-primary);
+  background: rgba(110, 127, 107, 0.28);
   padding: 2px 8px;
   border-radius: 6px;
-  border: 1px solid rgba(167, 139, 250, 0.35);
+  border: 1px solid rgba(200, 173, 147, 0.45);
   font-weight: 600;
-  animation: hud-opacity-pulse 1.5s var(--ease-out-quart) infinite;
+  animation: sb-opacity-pulse 1.5s var(--ease-out-quart) infinite;
 }
 
 .suggestion-chip {
@@ -1473,7 +1375,7 @@ html, body, #root {
   border-radius: 9999px;
   cursor: pointer;
   box-shadow: 0 1px 3px rgba(45, 42, 38, 0.03);
-  transition: transform 120ms var(--ease-out-expo), background-color 160ms var(--ease-out-quart), border-color 160ms var(--ease-out-quart), color 160ms var(--ease-out-quart);
+  transition: var(--transition-control);
 }
 
 .suggestion-chip:hover {
@@ -1493,7 +1395,7 @@ html, body, #root {
   align-items: center;
   justify-content: center;
   cursor: pointer;
-  transition: transform 120ms var(--ease-out-expo), background-color 150ms var(--ease-out-quart), color 150ms var(--ease-out-quart);
+  transition: var(--transition-control);
 }
 
 .pill-voice-btn.is-listening {
@@ -1505,7 +1407,7 @@ html, body, #root {
   width: 36px;
   height: 36px;
   border-radius: 50%;
-  background: linear-gradient(135deg, #818cf8, #6366f1);
+  background: var(--accent-sage);
   color: #FFFFFF;
   border: none;
   display: flex;
@@ -1513,18 +1415,18 @@ html, body, #root {
   justify-content: center;
   cursor: pointer;
   opacity: 1;
-  box-shadow: 0 4px 12px rgba(99, 102, 241, 0.35);
-  transition: transform 120ms var(--ease-out-expo), opacity 150ms ease-out;
+  box-shadow: 0 2px 8px rgba(45, 42, 38, 0.16);
+  transition: var(--transition-control);
 }
 
 .pill-send-btn:hover:not(:disabled) {
-  transform: scale(1.06);
+  background: var(--accent-sage-hover);
 }
 
 .pill-send-btn:disabled {
-  background: linear-gradient(135deg, #a5b4fc, #818cf8);
+  background: var(--accent-sage);
   cursor: default;
-  opacity: 0.85;
+  opacity: 0.45;
 }
 
 /* Tactile press feedback across interactive kiosk controls (design-engineering responsive-feedback) */
@@ -1539,29 +1441,4 @@ html, body, #root {
 .pill-send-btn:active:not(:disabled),
 .draft-pill-cancel-btn:active:not(:disabled) {
   transform: scale(0.96);
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .sb-fade-up,
-  .sb-pop-in,
-  .sb-hud-in,
-  .draft-last-char {
-    animation: sb-fade-in 120ms ease-out both;
-  }
-
-  .listening-dot,
-  .hud-countdown-badge,
-  .spin,
-  .animate-spin {
-    animation: none !important;
-  }
-
-  .draft-btn,
-  .chat-action-btn,
-  .camera-icon-btn,
-  .suggestion-chip,
-  .pill-voice-btn,
-  .pill-send-btn {
-    transition-duration: 80ms;
-  }
 }

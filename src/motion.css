@@ -1,0 +1,110 @@
+/* Shared motion tokens, keyframes, utilities, and reduced-motion rules.
+ * ponytail: Splash keyframes stay co-located in SignBridgeSplash.css for tests/splash.test.mjs. */
+
+:root {
+  --ease-out-quart: cubic-bezier(0.25, 1, 0.5, 1);
+  --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-out-strong: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+  --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+
+  --motion-fast: 120ms;
+  --motion-base: 180ms;
+  --motion-slow: 240ms;
+
+  --transition-control:
+    transform var(--motion-fast) var(--ease-out-expo),
+    background-color 160ms var(--ease-out-quart),
+    border-color 160ms var(--ease-out-quart),
+    color 160ms var(--ease-out-quart),
+    opacity 160ms ease-out;
+}
+
+@keyframes sb-fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes sb-fade-up {
+  from { opacity: 0; transform: translateY(8px) scale(0.98); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+@keyframes sb-pop-in {
+  from { opacity: 0; transform: scale(0.95); }
+  to { opacity: 1; transform: scale(1); }
+}
+
+@keyframes sb-hud-in {
+  from { opacity: 0; transform: translateX(-50%) translateY(10px) scale(0.94); }
+  to { opacity: 1; transform: translateX(-50%) translateY(0) scale(1); }
+}
+
+@keyframes sb-blink {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0; }
+}
+
+@keyframes sb-pulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.35; transform: scale(0.85); }
+}
+
+@keyframes sb-opacity-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.55; }
+}
+
+@keyframes sb-spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+@keyframes sb-char-pop {
+  from { transform: scale(1.25); opacity: 0.8; }
+  to { transform: scale(1); opacity: 1; }
+}
+
+@keyframes sb-wave-pulse {
+  from { transform: scaleY(0.25); opacity: 0.5; }
+  to { transform: scaleY(1.1); opacity: 1; }
+}
+
+@keyframes sb-lock-pop {
+  0% { transform: translateX(-50%) scale(0.9); }
+  60% { transform: translateX(-50%) scale(1.06); }
+  100% { transform: translateX(-50%) scale(1); }
+}
+
+/* Shared entrance & spinner utility classes */
+.sb-fade-in { animation: sb-fade-in 160ms ease-out both; }
+.sb-fade-up { animation: sb-fade-up 200ms var(--ease-out-strong) both; }
+.sb-pop-in  { animation: sb-pop-in 220ms var(--ease-out-strong) both; }
+.sb-hud-in  { animation: sb-hud-in 220ms var(--ease-out-strong) both; }
+.spin       { animation: sb-spin 1s linear infinite; }
+
+@media (prefers-reduced-motion: reduce) {
+  .sb-fade-up,
+  .sb-pop-in,
+  .sb-hud-in,
+  .draft-last-char {
+    animation: sb-fade-in var(--motion-fast) ease-out both;
+  }
+
+  .listening-dot,
+  .hud-countdown-badge,
+  .robot-wave-bar,
+  .spin,
+  .animate-spin {
+    animation: none !important;
+  }
+
+  .draft-btn,
+  .chat-action-btn,
+  .camera-icon-btn,
+  .suggestion-chip,
+  .pill-voice-btn,
+  .pill-send-btn {
+    transition-duration: 80ms;
+  }
+}

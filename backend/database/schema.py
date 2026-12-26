@@ -58,11 +58,12 @@ def init_db():
             CREATE TABLE IF NOT EXISTS dataset_sessions (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 letter TEXT NOT NULL,
-                session_id TEXT UNIQUE NOT NULL,
+                session_id TEXT NOT NULL,
                 signer_id TEXT,
                 frame_count INTEGER,
                 file_path TEXT,
-                created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+                created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+                UNIQUE(letter, session_id)
             );
         """
         )
@@ -123,13 +124,13 @@ def clear_conversation_history():
 
 
 def log_dataset_session(letter, session_id, signer_id=None, frame_count=0, file_path=None):
-    """Inserts or updates a dataset session record into SQLite."""
+    """Inserts a dataset session record into SQLite without overwriting other letters."""
     try:
         with closing(get_db_connection()) as conn:
             cursor = conn.cursor()
             cursor.execute(
                 """
-                INSERT OR REPLACE INTO dataset_sessions (letter, session_id, signer_id, frame_count, file_path)
+                INSERT INTO dataset_sessions (letter, session_id, signer_id, frame_count, file_path)
                 VALUES (?, ?, ?, ?, ?)
                 """,
                 (letter, session_id, signer_id, frame_count, file_path)

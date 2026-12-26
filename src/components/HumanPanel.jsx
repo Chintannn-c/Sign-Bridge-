@@ -69,20 +69,25 @@ export const HumanPanel = React.memo(({
         <div className="chat-header-actions" onClick={e => e.stopPropagation()}>
           {isCameraOn && hasLiveSentence && (
             <button
+              type="button"
               className="chat-action-btn"
               onClick={recognitionState?.clearBuffer}
               title="Clear Live Sentence"
+              aria-label="Clear live sentence"
               style={{ color: '#ef4444', borderColor: 'rgba(239, 68, 68, 0.35)', background: 'rgba(239, 68, 68, 0.08)' }}
             >
-              <Trash2 size={14} />
+              <Trash2 size={14} aria-hidden="true" />
             </button>
           )}
           <button
+            type="button"
             className={`chat-action-btn ${showTextbox ? 'is-active-toggle' : ''}`}
             onClick={() => setShowTextbox(prev => !prev)}
             title={showTextbox ? 'Hide Input' : 'Type / Edit'}
+            aria-label={showTextbox ? 'Hide text input' : 'Type or edit message'}
+            aria-pressed={showTextbox}
           >
-            <Keyboard size={15} />
+            <Keyboard size={15} aria-hidden="true" />
           </button>
         </div>
       </div>
@@ -111,6 +116,7 @@ export const HumanPanel = React.memo(({
                   <input
                     type="text"
                     placeholder="Type custom text/question..."
+                    aria-label="Type custom text or question"
                     value={tempInput}
                     onChange={(e) => setTempInput(e.target.value)}
                     autoFocus
@@ -121,16 +127,18 @@ export const HumanPanel = React.memo(({
                     disabled={!tempInput.trim()}
                     className="draft-input-send-btn"
                     title="Send message"
+                    aria-label="Send message"
                   >
-                    <Send size={14} />
+                    <Send size={14} aria-hidden="true" />
                   </button>
                   <button
                     type="button"
                     onClick={() => setShowTextbox(false)}
                     className="draft-input-close-btn"
                     title="Close"
+                    aria-label="Close text input"
                   >
-                    <X size={14} />
+                    <X size={14} aria-hidden="true" />
                   </button>
                 </form>
               </div>
@@ -149,14 +157,15 @@ export const HumanPanel = React.memo(({
                     <span className="draft-cursor" />
                   </div>
                 ) : (
-                  <div
+                  <button
+                    type="button"
                     className="draft-placeholder-text"
                     onClick={() => setShowTextbox(true)}
                     title="Click to type with keyboard"
                   >
                     {displayText}
                     {isStreaming && <span className="streaming-cursor-teal" />}
-                  </div>
+                  </button>
                 )}
               </div>
             )}
@@ -164,7 +173,7 @@ export const HumanPanel = React.memo(({
 
           {/* Action Toolbar */}
           <SentenceBuilder 
-            sentence={sentenceBuffer}
+            sentence={rawBuffer}
             onUndo={recognitionState?.undoLetter}
             onDelete={recognitionState?.deleteLetter}
             onClear={recognitionState?.clearBuffer}
@@ -173,8 +182,8 @@ export const HumanPanel = React.memo(({
             onSend={() => {
               if (recognitionState?.sendSentence) {
                 recognitionState.sendSentence();
-              } else if (onSendMessage) {
-                onSendMessage(sentenceBuffer, 'human');
+              } else if (onSendMessage && rawBuffer.trim()) {
+                onSendMessage(rawBuffer, 'human');
               }
             }}
             inactivityCountdown={recognitionState?.inactivityCountdown}

@@ -5,6 +5,7 @@ model discovery ordering, and Model x Key retry/fallback cascade).
 
 import os
 import time
+import threading
 import logging
 from enum import Enum
 from typing import Any, Callable, Dict, List, Optional, Tuple, TypedDict
@@ -41,12 +42,15 @@ class LLMResult(TypedDict):
 
 
 _ERROR_RULES: Tuple[Tuple[ErrorType, Tuple[str, ...]], ...] = (
-    (ErrorType.RATE_LIMIT, ("429", "resourceexhausted", "rate_limit", "rate limit", "too many requests")),
+    # Check QUOTA_EXHAUSTED before RATE_LIMIT so 429 quota errors don't downgrade to brief rate limits
     (ErrorType.QUOTA_EXHAUSTED, ("quota", "insufficient_quota", "billing", "exceeded your current quota")),
+    (ErrorType.RATE_LIMIT, ("429", "resourceexhausted", "rate_limit", "rate limit", "too many requests")),
+    # Check AUTHENTICATION_ERROR before PERMISSION_ERROR so 403 API_KEY_INVALID still invalidates bad keys
     (ErrorType.AUTHENTICATION_ERROR, (
-        "401", "403", "api_key_invalid", "invalid_api_key", "unauthenticated",
-        "permission_denied", "api key not valid", "authentication", "invalid api key",
+        "401", "api_key_invalid", "invalid_api_key", "unauthenticated",
+        "api key not valid", "authentication", "invalid api key",
     )),
+    (ErrorType.PERMISSION_ERROR, ("403", "permission_denied", "permission denied")),
     (ErrorType.MODEL_NOT_FOUND, (
         "terms", "model_terms_required", "requires terms", "404", "not found",
         "model_not_found", "is not found for api version", "unsupported model",
@@ -106,10 +110,10 @@ class BaseKeyInfo:
 
     def is_available(self, now: Optional[float] = None) -> bool:
         """Return whether key is usable right now, recovering expired cooldowns."""
-        if self.status in (KeyStatus.INVALID, KeyStatus.QUOTA_EXHAUSTED):
+        if self.status == KeyStatus.INVALID:
             return False
-        current_time = now or time.time()
-        if self.status in (KeyStatus.COOLDOWN, KeyStatus.RATE_LIMITED):
+        current_time = now if now is not None else time.time()
+        if self.status in (KeyStatus.COOLDOWN, KeyStatus.RATE_LIMITED, KeyStatus.QUOTA_EXHAUSTED):
             if current_time >= self.cooldown_until:
                 self.status = KeyStatus.AVAILABLE
                 self.consecutive_failures = 0
@@ -152,6 +156,7 @@ class BaseKeyManager:
         self._tag = provider_tag
         self._logger = logger
         self._rate_limit_base_sec = rate_limit_base_sec
+        self._lock = threading.Lock()  # ponytail: single manager lock; per-key if contention matters
         self.keys: List[BaseKeyInfo] = []
         self._load_keys()
 
@@ -171,46 +176,51 @@ class BaseKeyManager:
 
     def get_available_keys(self) -> List[BaseKeyInfo]:
         now = time.time()
-        return [k for k in self.keys if k.is_available(now)]
+        with self._lock:
+            return [k for k in self.keys if k.is_available(now)]
 
     def record_success(self, key_info: BaseKeyInfo):
-        key_info.success_count += 1
-        key_info.consecutive_failures = 0
-        key_info.status = KeyStatus.AVAILABLE
-        key_info.last_used = time.time()
-        self._logger.debug(f"[{self._tag}] Request succeeded on {key_info.key_id} (Total Successes: {key_info.success_count})")
+        with self._lock:
+            key_info.success_count += 1
+            key_info.consecutive_failures = 0
+            key_info.status = KeyStatus.AVAILABLE
+            key_info.last_used = time.time()
+            success_count = key_info.success_count
+        self._logger.debug(f"[{self._tag}] Request succeeded on {key_info.key_id} (Total Successes: {success_count})")
 
     def record_failure(self, key_info: BaseKeyInfo, error_type: ErrorType, error_msg: str):
-        key_info.failure_count += 1
-        key_info.consecutive_failures += 1
-        key_info.last_error_type = error_type
-        key_info.last_error_message = error_msg
-        now = time.time()
+        with self._lock:
+            key_info.failure_count += 1
+            key_info.consecutive_failures += 1
+            key_info.last_error_type = error_type
+            key_info.last_error_message = error_msg
+            now = time.time()
 
-        if error_type == ErrorType.RATE_LIMIT:
-            cooldown_sec = min(120.0, self._rate_limit_base_sec * (2 ** (key_info.consecutive_failures - 1)))
-            key_info.status = KeyStatus.RATE_LIMITED
-            key_info.cooldown_until = now + cooldown_sec
-            self._logger.warning(f"[{self._tag}] {key_info.key_id} rate-limited. Cooldown for {cooldown_sec:.0f}s. Switching key.")
-        elif error_type == ErrorType.QUOTA_EXHAUSTED:
-            key_info.status = KeyStatus.QUOTA_EXHAUSTED
-            key_info.cooldown_until = now + 900.0
-            self._logger.error(f"[{self._tag}] {key_info.key_id} quota exhausted. Disabled for 15 mins. Switching key.")
-        elif error_type == ErrorType.AUTHENTICATION_ERROR:
-            key_info.status = KeyStatus.INVALID
-            self._logger.error(f"[{self._tag}] {key_info.key_id} authentication failed (Invalid API Key). Disabled permanently.")
-        elif error_type in (ErrorType.SERVER_ERROR, ErrorType.TIMEOUT):
-            cooldown_sec = min(30.0, 5.0 * key_info.consecutive_failures)
-            key_info.status = KeyStatus.COOLDOWN
-            key_info.cooldown_until = now + cooldown_sec
-            self._logger.warning(f"[{self._tag}] {key_info.key_id} transient error ({error_type.value}). Cooldown for {cooldown_sec:.0f}s.")
+            if error_type == ErrorType.RATE_LIMIT:
+                cooldown_sec = min(120.0, self._rate_limit_base_sec * (2 ** (key_info.consecutive_failures - 1)))
+                key_info.status = KeyStatus.RATE_LIMITED
+                key_info.cooldown_until = now + cooldown_sec
+                self._logger.warning(f"[{self._tag}] {key_info.key_id} rate-limited. Cooldown for {cooldown_sec:.0f}s. Switching key.")
+            elif error_type == ErrorType.QUOTA_EXHAUSTED:
+                key_info.status = KeyStatus.QUOTA_EXHAUSTED
+                key_info.cooldown_until = now + 900.0
+                self._logger.error(f"[{self._tag}] {key_info.key_id} quota exhausted. Disabled for 15 mins. Switching key.")
+            elif error_type == ErrorType.AUTHENTICATION_ERROR:
+                key_info.status = KeyStatus.INVALID
+                self._logger.error(f"[{self._tag}] {key_info.key_id} authentication failed (Invalid API Key). Disabled permanently.")
+            elif error_type in (ErrorType.SERVER_ERROR, ErrorType.TIMEOUT):
+                cooldown_sec = min(30.0, 5.0 * key_info.consecutive_failures)
+                key_info.status = KeyStatus.COOLDOWN
+                key_info.cooldown_until = now + cooldown_sec
+                self._logger.warning(f"[{self._tag}] {key_info.key_id} transient error ({error_type.value}). Cooldown for {cooldown_sec:.0f}s.")
 
     def reset_health(self):
-        for k in self.keys:
-            if k.status != KeyStatus.INVALID:
-                k.status = KeyStatus.AVAILABLE
-                k.consecutive_failures = 0
-                k.cooldown_until = 0.0
+        with self._lock:
+            for k in self.keys:
+                if k.status != KeyStatus.INVALID:
+                    k.status = KeyStatus.AVAILABLE
+                    k.consecutive_failures = 0
+                    k.cooldown_until = 0.0
 
 
 def order_candidate_models(
@@ -292,8 +302,8 @@ class BaseLLMManager:
                             self._logger.error(f"[{self.provider_tag}] Invalid request format: {err_msg}")
                             raise ValueError(f"Invalid {self.provider_tag} request: {err_msg}")
 
-                        if error_type == ErrorType.MODEL_NOT_FOUND:
-                            self._logger.warning(f"[{self.provider_tag}] Model '{model_name}' not available on {key_info.key_id}. Falling back to next model.")
+                        if error_type in (ErrorType.MODEL_NOT_FOUND, ErrorType.PERMISSION_ERROR):
+                            self._logger.warning(f"[{self.provider_tag}] Model '{model_name}' unavailable or denied on {key_info.key_id} ({error_type.value}). Falling back to next model.")
                             break
 
                         self.key_manager.record_failure(key_info, error_type, err_msg)

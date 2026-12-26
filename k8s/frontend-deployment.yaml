@@ -23,6 +23,9 @@ spec:
           imagePullPolicy: IfNotPresent
           ports:
             - containerPort: 80
+          env:
+            - name: BACKEND_HOST
+              value: "signbridge-backend-service"
           resources:
             requests:
               cpu: "100m"

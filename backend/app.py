@@ -22,6 +22,7 @@ import os
 import sys
 import json
 import re
+import math
 import logging
 import threading
 import uuid
@@ -156,12 +157,16 @@ _warmup_event = threading.Event()
 
 
 def _warmup_services():
-    """Load heavy ML weights and LLM SDKs in background so HTTP/WS bind in <1s."""
+    """Load ML weights first so translation unblocks immediately, then warm LLM SDKs."""
     global _warmup_done, _cached_health_data, _cached_health_time
     try:
         with model_reload_lock:
             translator._load()
             word_recognizer._load()
+        _warmup_done = True
+        _warmup_event.set()
+        _cached_health_data = None
+        _cached_health_time = 0.0
         _get_groq_manager()
         _get_gemini_manager()
         logger.info(f"Services ready (translator={translator.mode}, word_available={word_recognizer.is_available}).")
@@ -844,7 +849,7 @@ def translate():
 
     # Validate landmark array format first (converts 42 dicts to flat array, guards shape & non-finite)
     try:
-        validate_landmark_array(data['landmarks'])
+        validated_arr = validate_landmark_array(data['landmarks'])
     except LandmarkValidationError as exc:
         return jsonify({
             'letter': '?',
@@ -856,8 +861,12 @@ def translate():
             'all_scores': {}
         }), 400
 
+    if not _warmup_event.is_set():
+        _warmup_event.wait(timeout=15)
+
     try:
-        return jsonify(handle_letter_prediction(translator, data))
+        normalized_payload = {**data, 'landmarks': validated_arr[0].tolist()}
+        return jsonify(handle_letter_prediction(translator, normalized_payload))
     except Exception as e:
         logger.error(f"Translation error: {e}", exc_info=True)
         return jsonify({'error': 'Translation processing error.'}), 500
@@ -871,8 +880,8 @@ def _validate_frames(frames: Any, min_frames: int, max_frames: int) -> Optional[
         if not isinstance(frame, list) or len(frame) != 126:
             return f'Frame {idx} invalid: must have exactly 126 values.'
         for val in frame:
-            if not isinstance(val, (int, float)) or isinstance(val, bool):
-                return f'Frame {idx} contains non-numeric values.'
+            if not isinstance(val, (int, float)) or isinstance(val, bool) or not math.isfinite(val):
+                return f'Frame {idx} contains non-numeric or non-finite values.'
     return None
 
 
@@ -890,12 +899,15 @@ def translate_batch():
     if err := _validate_frames(frames, 1, 100):
         return jsonify({'error': err}), 400
 
+    if not _warmup_event.is_set():
+        _warmup_event.wait(timeout=15)
+
     results = []
     sentence_letters = []
 
     for frame_landmarks in frames:
         try:
-            result = translator.predict(frame_landmarks)
+            result = handle_letter_prediction(translator, {'landmarks': frame_landmarks})
             results.append(result)
             conf_raw = result.get('confidence', 0.0)
             conf_val = safe_float(conf_raw, 0.0)
@@ -1056,11 +1068,8 @@ def collect_data():
     os.makedirs(dataset_dir, exist_ok=True)
     file_path = os.path.join(dataset_dir, f"{session_id}.json")
 
-    if os.path.exists(file_path):
-        return jsonify({'error': f'Conflict: file already exists for session {session_id}.'}), 409
-
     try:
-        with open(file_path, 'w') as f:
+        with open(file_path, 'x', encoding='utf-8') as f:
             json.dump({'letter': letter, 'session_id': session_id, 'signer_id': signer_id, 'frames': frames}, f)
 
         # Log to SQLite dataset_sessions table
@@ -1074,6 +1083,8 @@ def collect_data():
 
         logger.info(f"Saved {len(frames)} frames for letter {letter} to {file_path}")
         return jsonify({'status': 'ok', 'message': f'Saved {len(frames)} frames.'})
+    except FileExistsError:
+        return jsonify({'error': f'Conflict: file already exists for session {session_id}.'}), 409
     except Exception as e:
         logger.error(f"Failed to save data: {e}", exc_info=True)
         return jsonify({'error': 'Failed to save dataset collection session.'}), 500
@@ -1098,11 +1109,16 @@ def robot_connect():
     if not check_api_key():
         return jsonify({'error': 'Unauthorized: invalid or missing X-API-Key.'}), 401
 
-    data = request.get_json(silent=True) or {}
+    raw_data = request.get_json(silent=True)
+    data = raw_data if isinstance(raw_data, dict) else {}
     port = data.get('port')
     baud = data.get('baud_rate', 9600)
 
+    if not isinstance(baud, int) or isinstance(baud, bool) or not (300 <= baud <= 115200):
+        return jsonify({'error': 'Invalid baud_rate: must be an integer between 300 and 115200.'}), 400
+
     old_port = arduino.port
+    old_baud = arduino.baud_rate
     if port:
         if not isinstance(port, str) or not re.match(r'^(COM\d+|/dev/tty[\w.-]+)$', port.strip()):
             return jsonify({'error': 'Invalid port format: must match COM<N> or /dev/tty...'}), 400
@@ -1112,6 +1128,7 @@ def robot_connect():
     success = arduino.connect()
     if not success:
         arduino.port = old_port
+        arduino.baud_rate = old_baud
 
     return jsonify({
         'connected': success,
@@ -1147,11 +1164,11 @@ def robot_sign():
     if not isinstance(raw_text, str) or len(raw_text) == 0 or len(raw_text) > 100:
         return jsonify({'error': 'text must be a string between 1 and 100 characters.'}), 400
 
-    # Sanitize: uppercase, convert underscores to spaces, filter to valid [A-Z0-9 ], collapse spaces
-    text = re.sub(r'[^A-Z0-9 ]', ' ', raw_text.upper().replace('_', ' '))
+    # Sanitize: uppercase, convert underscores to spaces, filter to valid [A-Z ] (ISL_SERVO_MAP has A-Z only)
+    text = re.sub(r'[^A-Z ]', ' ', raw_text.upper().replace('_', ' '))
     text = re.sub(r'\s+', ' ', text).strip()
     if not text:
-        return jsonify({'error': 'text contains no valid signable characters (A-Z, 0-9).'}), 400
+        return jsonify({'error': 'text contains no valid signable characters (A-Z).'}), 400
 
     letter_hold = clamp_float(data.get('letter_hold'), 0.2, 5.0, 1.5)
     gap = clamp_float(data.get('gap'), 0.0, 3.0, 0.5)
@@ -1200,8 +1217,8 @@ def robot_sign_letter():
 
     raw_letter = data.get('letter')
     letter = raw_letter.upper() if isinstance(raw_letter, str) else ''
-    if not re.fullmatch(r'[A-Z0-9]', letter):
-        return jsonify({'error': 'letter must be a single A-Z or 0-9 character.'}), 400
+    if not re.fullmatch(r'[A-Z]', letter):
+        return jsonify({'error': 'letter must be a single A-Z character.'}), 400
 
     hold = clamp_float(data.get('hold_time'), 0.2, 5.0, 1.5)
 

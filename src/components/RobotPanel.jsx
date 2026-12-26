@@ -65,12 +65,11 @@ export const RobotPanel = React.memo(({
       recognition.onstart = () => setIsListening(true);
       recognition.onresult = (event) => {
         const transcript = event.results?.[0]?.[0]?.transcript;
-        if (transcript) {
-          setInputVal(transcript);
-          setShowKeyboard(true);
+        if (transcript && transcript.trim()) {
           if (onSendMessage) {
-            onSendMessage(transcript, 'robot');
+            onSendMessage(transcript.trim(), 'robot');
           }
+          setInputVal('');
         }
       };
       recognition.onerror = () => setIsListening(false);
@@ -128,7 +127,7 @@ export const RobotPanel = React.memo(({
   const handleSend = (e) => {
     if (e) e.preventDefault();
     if (inputVal.trim() && onSendMessage) {
-      onSendMessage(inputVal.trim());
+      onSendMessage(inputVal.trim(), 'robot');
       setInputVal('');
       setShowKeyboard(false);
     }
@@ -382,6 +381,7 @@ export const RobotPanel = React.memo(({
                 <input
                   type="text"
                   placeholder="Type your message..."
+                  aria-label="Type your message"
                   value={inputVal}
                   onChange={e => setInputVal(e.target.value)}
                   autoFocus
@@ -389,9 +389,8 @@ export const RobotPanel = React.memo(({
                     flex: 1,
                     background: 'transparent',
                     border: 'none',
-                    outline: 'none',
                     fontSize: '0.88rem',
-                    fontWeight: 450,
+                    fontWeight: 500,
                     color: 'var(--text-espresso, #2D2A26)',
                     fontFamily: 'var(--font-family)'
                   }}
@@ -400,17 +399,20 @@ export const RobotPanel = React.memo(({
                   type="button"
                   onClick={toggleSpeechRecognition}
                   title={isListening ? 'Stop listening' : 'Voice input'}
+                  aria-label={isListening ? 'Stop voice input' : 'Start voice input'}
+                  aria-pressed={isListening}
                   className={`pill-voice-btn ${isListening ? 'is-listening' : ''}`}
                 >
-                  {isListening ? <MicOff size={15} /> : <Mic size={15} />}
+                  {isListening ? <MicOff size={15} aria-hidden="true" /> : <Mic size={15} aria-hidden="true" />}
                 </button>
                 <button 
                   type="submit" 
                   title="Send message"
+                  aria-label="Send message"
                   disabled={!inputVal.trim()}
                   className="pill-send-btn"
                 >
-                  <Send size={15} style={{ transform: 'translateX(1px)' }} />
+                  <Send size={15} aria-hidden="true" style={{ transform: 'translateX(1px)' }} />
                 </button>
               </form>
             </div>

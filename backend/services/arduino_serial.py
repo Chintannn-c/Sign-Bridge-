@@ -139,11 +139,12 @@ class ArduinoSerial:
                 return False
 
             try:
-                self.connection = serial.Serial(
+                conn = serial.Serial(
                     port=target_port,
                     baudrate=self.baud_rate,
                     timeout=self.timeout
                 )
+                self.connection = conn
                 self.port = target_port
             except serial.SerialException as e:
                 logger.error(f"Serial connection failed: {e}")
@@ -153,6 +154,9 @@ class ArduinoSerial:
         # Wait for Arduino to reset after serial open (outside lock)
         time.sleep(2)
         with self._lock:
+            if self.connection is not conn or not conn.is_open:
+                self.is_connected = False
+                return False
             self.is_connected = True
             logger.info(f"Connected to Arduino on {target_port} at {self.baud_rate} baud.")
             return True
@@ -160,8 +164,10 @@ class ArduinoSerial:
     def disconnect(self):
         """Close the serial connection."""
         with self._lock:
-            if self.connection and self.connection.is_open:
-                self.connection.close()
+            conn = self.connection
+            self.connection = None
+            if conn and conn.is_open:
+                conn.close()
             self.is_connected = False
             logger.info("Arduino disconnected.")
 

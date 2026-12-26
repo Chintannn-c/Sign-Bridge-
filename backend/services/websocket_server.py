@@ -172,15 +172,34 @@ def handle_word_prediction(word_recognizer, data):
 async def ws_handler(websocket, translator, word_recognizer, model_lock=None):
     try:
         async for raw_message in websocket:
+            req_id = None
             try:
                 data = json.loads(raw_message)
+                if not isinstance(data, dict):
+                    await websocket.send(json.dumps({
+                        'error': 'Invalid request payload: expected JSON object.',
+                        'rejected': True,
+                    }))
+                    continue
+
                 msg_type = data.get('type', 'letter')
                 req_id = data.get('req_id')
 
-                if msg_type == 'word':
-                    res = await asyncio.to_thread(handle_word_prediction, word_recognizer, data)
-                else:
-                    res = await asyncio.to_thread(handle_letter_prediction, translator, data)
+                def _run():
+                    if model_lock is not None:
+                        with model_lock:
+                            return (
+                                handle_word_prediction(word_recognizer, data)
+                                if msg_type == 'word'
+                                else handle_letter_prediction(translator, data)
+                            )
+                    return (
+                        handle_word_prediction(word_recognizer, data)
+                        if msg_type == 'word'
+                        else handle_letter_prediction(translator, data)
+                    )
+
+                res = await asyncio.to_thread(_run)
 
                 if req_id is not None:
                     res['req_id'] = req_id
@@ -189,7 +208,10 @@ async def ws_handler(websocket, translator, word_recognizer, model_lock=None):
             except Exception as err:
                 logger.error(f"WebSocket message error: {err}")
                 try:
-                    await websocket.send(json.dumps({'error': str(err), 'rejected': True}))
+                    err_payload = {'error': 'WebSocket prediction error.', 'rejected': True}
+                    if req_id is not None:
+                        err_payload['req_id'] = req_id
+                    await websocket.send(json.dumps(err_payload))
                 except Exception:
                     pass
     except websockets.ConnectionClosed:

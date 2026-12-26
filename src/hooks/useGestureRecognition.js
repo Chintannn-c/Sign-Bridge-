@@ -143,12 +143,12 @@ class LatencyProfiler {
   }
   getStats() {
     if (this.history.length === 0) return { avg: 0, p95: 0, latest: 0 };
+    const latest = Math.round(this.history[this.history.length - 1]?.total || 0);
     const totals = this.history.map(h => h.total || 0).sort((a, b) => a - b);
     const sum = totals.reduce((acc, v) => acc + v, 0);
     const avg = Math.round(sum / totals.length);
     const p95Idx = Math.min(totals.length - 1, Math.floor(totals.length * 0.95));
     const p95 = Math.round(totals[p95Idx]);
-    const latest = Math.round(totals[totals.length - 1] || 0);
     return { avg, p95, latest };
   }
 }
@@ -263,14 +263,13 @@ function swapHandsInFrame(frame) {
   return swapped;
 }
 
-export function useGestureRecognition({ enabled = false, initialMode = 'letter', _videoElement = null, onSendMessage = null } = {}) {
+export function useGestureRecognition({ enabled = false, initialMode = 'letter', onSendMessage = null } = {}) {
   const [recognitionMode, setRecognitionMode] = useState(initialMode); // 'letter' | 'word'
   const [status, setStatus] = useState(STATES.IDLE);
   const [detectedLetter, setDetectedLetter] = useState(null);
   const [detectedWord, setDetectedWord] = useState(null);
   const [confidence, setConfidence] = useState(0);
   const [sentenceBuffer, setSentenceBuffer] = useState('');
-  const [allScores, setAllScores] = useState({});
   const [handInfo, setHandInfo] = useState(null); // { count, label }
   const [guidance, setGuidance] = useState(null);
   const [wordBufferCount, setWordBufferCount] = useState(0);
@@ -618,6 +617,15 @@ export function useGestureRecognition({ enabled = false, initialMode = 'letter',
     let reconnectTimeout = null;
     let reconnectAttempt = 0;
     let isCancelled = false;
+    const pendingRequests = pendingWsRequestsRef.current;
+
+    const flushPendingRequests = () => {
+      for (const entry of pendingRequests.values()) {
+        clearTimeout(entry.timerId);
+        entry.resolve(null);
+      }
+      pendingRequests.clear();
+    };
 
     const scheduleReconnect = () => {
       if (isCancelled) return;
@@ -651,10 +659,11 @@ export function useGestureRecognition({ enabled = false, initialMode = 'letter',
           try {
             const data = JSON.parse(event.data);
             const reqId = data.req_id;
-            if (reqId !== undefined && pendingWsRequestsRef.current.has(reqId)) {
-              const resolver = pendingWsRequestsRef.current.get(reqId);
-              pendingWsRequestsRef.current.delete(reqId);
-              resolver(data);
+            if (reqId !== undefined && pendingRequests.has(reqId)) {
+              const entry = pendingRequests.get(reqId);
+              pendingRequests.delete(reqId);
+              clearTimeout(entry.timerId);
+              entry.resolve(data);
             }
           } catch (e) {
             console.debug('WS parse notice:', e);
@@ -665,6 +674,7 @@ export function useGestureRecognition({ enabled = false, initialMode = 'letter',
           if (wsRef.current === ws) {
             wsRef.current = null;
           }
+          flushPendingRequests();
           scheduleReconnect();
         };
 
@@ -685,7 +695,7 @@ export function useGestureRecognition({ enabled = false, initialMode = 'letter',
         try { ws.close(1000, 'unmount'); } catch {}
       }
       wsRef.current = null;
-      pendingWsRequestsRef.current.clear();
+      flushPendingRequests();
     };
   }, []);
 
@@ -693,47 +703,43 @@ export function useGestureRecognition({ enabled = false, initialMode = 'letter',
    * Send inference request over WebSocket pipe (1-3ms) with seamless HTTP fallback.
    */
   const predictViaSocketOrHttp = useCallback(async (payload, httpEndpoint) => {
+    const fetchFallback = async () => {
+      try {
+        const res = await fetch(`${API_BASE}${httpEndpoint}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        });
+        return res.ok ? await res.json() : null;
+      } catch {
+        return null;
+      }
+    };
+
     const ws = wsRef.current;
     if (ws && ws.readyState === WebSocket.OPEN) {
       return new Promise((resolve) => {
         const reqId = ++pendingReqIdRef.current;
         payload.req_id = reqId;
 
-        const timeout = setTimeout(async () => {
+        const timerId = setTimeout(async () => {
           pendingWsRequestsRef.current.delete(reqId);
-          // Fallback to HTTP if socket request times out
-          try {
-            const res = await fetch(`${API_BASE}${httpEndpoint}`, {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify(payload),
-            });
-            resolve(res.ok ? await res.json() : null);
-          } catch {
-            resolve(null);
-          }
+          resolve(await fetchFallback());
         }, 300);
 
-        pendingWsRequestsRef.current.set(reqId, (data) => {
-          clearTimeout(timeout);
-          resolve(data);
-        });
+        pendingWsRequestsRef.current.set(reqId, { resolve, timerId });
 
-        ws.send(JSON.stringify(payload));
+        try {
+          ws.send(JSON.stringify(payload));
+        } catch {
+          clearTimeout(timerId);
+          pendingWsRequestsRef.current.delete(reqId);
+          fetchFallback().then(resolve);
+        }
       });
     }
 
-    // Default HTTP fallback
-    try {
-      const res = await fetch(`${API_BASE}${httpEndpoint}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-      });
-      return res.ok ? await res.json() : null;
-    } catch {
-      return null;
-    }
+    return fetchFallback();
   }, []);
 
   const resetCooldownState = useCallback((resetRelease = false) => {
@@ -800,7 +806,6 @@ export function useGestureRecognition({ enabled = false, initialMode = 'letter',
       setDetectedLetter(null);
       setDetectedWord(null);
       setConfidence(0);
-      setAllScores({});
       setGuidance(prev => (prev === 'Show your hands inside the camera frame.' ? prev : 'Show your hands inside the camera frame.'));
       
       if (gestureStateRef.current !== GESTURE_STATES.COOLDOWN) {
@@ -1043,8 +1048,7 @@ export function useGestureRecognition({ enabled = false, initialMode = 'letter',
           setStatus(prev => (prev === STATES.RECOGNISING ? prev : STATES.RECOGNISING));
           setDetectedWord(prediction.word);
           setDetectedLetter(null);
-          setConfidence(prediction.confidence);
-          setAllScores(prediction.all_scores || {});
+          setConfidence(prev => (Math.abs(prev - prediction.confidence) < 0.02 ? prev : prediction.confidence));
 
           // Temporal candidate tracking & stroke completion gating for whole words
           if (prediction.confidence >= GESTURE_CONFIG.CONFIDENCE_THRESHOLD_WORD) {
@@ -1099,6 +1103,7 @@ export function useGestureRecognition({ enabled = false, initialMode = 'letter',
                 });
                 lastCommitRef.current = now;
                 lastCommittedItemRef.current = prediction.word;
+                pendingWordRef.current = null;
                 if (prediction.confidence < 0.85 && Array.isArray(prediction.top_k) && prediction.top_k.length > 1) {
                   ambiguousSignsRef.current.push({ sign: prediction.word, candidates: prediction.top_k.slice(0, 3) });
                 }
@@ -1194,8 +1199,7 @@ export function useGestureRecognition({ enabled = false, initialMode = 'letter',
         setStatus(prev => (prev === STATES.TRACKING ? prev : STATES.TRACKING));
         setDetectedLetter(null);
         setDetectedWord(null);
-        setConfidence(conf);
-        setAllScores(prediction.all_scores || {});
+        setConfidence(prev => (Math.abs(prev - conf) < 0.02 ? prev : conf));
         releaseFramesRef.current += 1;
         missFramesRef.current += 1;
         if (missFramesRef.current > GESTURE_CONFIG.MAX_MISS_FRAMES) {
@@ -1261,8 +1265,7 @@ export function useGestureRecognition({ enabled = false, initialMode = 'letter',
           setStatus(STATES.RECOGNISING);
           setDetectedLetter(label);
           setDetectedWord(null);
-          setConfidence(conf);
-          setAllScores(prediction.all_scores || {});
+          setConfidence(prev => (Math.abs(prev - conf) < 0.02 ? prev : conf));
 
           if (shouldCommit) {
             // LOCK SIGN!
@@ -1327,7 +1330,7 @@ export function useGestureRecognition({ enabled = false, initialMode = 'letter',
     } finally {
       isRequestPendingRef.current = false;
     }
-  }, [enabled, recognitionMode, cancelInactivityCountdown, startOrResetInactivityTimer, handleHandsDropped, clearAutoSpaceTimer, setSentenceBufferSync]);
+  }, [enabled, recognitionMode, cancelInactivityCountdown, startOrResetInactivityTimer, handleHandsDropped, clearAutoSpaceTimer, setSentenceBufferSync, predictViaSocketOrHttp, resetCooldownState]);
 
   // Sentence buffer actions
   const applyBufferEdit = useCallback((transform) => {
@@ -1433,7 +1436,6 @@ export function useGestureRecognition({ enabled = false, initialMode = 'letter',
     detectedWord,
     detectedSign: detectedWord || detectedLetter,
     confidence,
-    allScores,
     handInfo,
     guidance,
     sentenceBuffer,
@@ -1474,17 +1476,23 @@ function analyzeQuality(landmarks) {
     return 'Hand not fully visible. Move closer to camera.';
   }
 
-  let xMin = 1, xMax = 0, yMin = 1, yMax = 0;
+  let xMin = Infinity, xMax = -Infinity, yMin = Infinity, yMax = -Infinity;
+  let activeCount = 0;
 
   for (let i = 0; i < 42; i++) {
     const x = landmarks[i * 3];
     const y = landmarks[i * 3 + 1];
-    if (x > 0 || y > 0) {
+    if (x !== 0 || y !== 0) {
+      activeCount++;
       xMin = Math.min(xMin, x);
       xMax = Math.max(xMax, x);
       yMin = Math.min(yMin, y);
       yMax = Math.max(yMax, y);
     }
+  }
+
+  if (activeCount === 0) {
+    return 'Hand not fully visible. Move closer to camera.';
   }
 
   const xRange = xMax - xMin;

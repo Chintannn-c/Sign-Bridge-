@@ -304,6 +304,8 @@ class WordRecognizer:
                 if arr.shape[1] != NUM_FEATURES:
                     return self._make_rejected_result("invalid_feature_dim")
             elif arr.ndim == 3:
+                if arr.shape[1] * arr.shape[2] != NUM_FEATURES:
+                    return self._make_rejected_result("invalid_feature_dim")
                 arr = arr.reshape(-1, NUM_FEATURES)
             else:
                 return self._make_rejected_result("invalid_input_shape")
@@ -375,41 +377,17 @@ class WordRecognizer:
             )
 
             if motion_velocity < effective_min_velocity and not is_static_pose:
+                top_idx = np.argsort(raw_probs)[::-1][:5]
                 return self._make_rejected_result(
                     "static_hand_detected",
                     motion_velocity=motion_velocity,
                     confidence=raw_confidence,
                     margin=margin,
                     entropy=entropy,
-                    all_scores={
-                        labels[i]: round(float(raw_probs[i]), 4)
-                        for i in np.argsort(raw_probs)[::-1][:5]
-                        if i < len(labels)
-                    }
+                    all_scores={labels[i]: round(float(raw_probs[i]), 4) for i in top_idx if i < len(labels)}
                 )
 
-            is_rejected = (
-                raw_word in ('NONE', 'IDLE', '?') or
-                raw_confidence < CONFIDENCE_THRESHOLD_WORD or
-                margin < MARGIN_THRESHOLD_WORD or
-                entropy > max_entropy
-            )
-
-            rejection_reason = None
-            if is_rejected:
-                if raw_word in ('NONE', 'IDLE'):
-                    rejection_reason = 'idle_detected'
-                elif raw_confidence < CONFIDENCE_THRESHOLD_WORD:
-                    rejection_reason = 'low_confidence'
-                elif margin < MARGIN_THRESHOLD_WORD:
-                    rejection_reason = 'low_margin'
-                elif entropy > max_entropy:
-                    rejection_reason = 'high_entropy'
-                else:
-                    rejection_reason = 'unknown_gesture'
-
             # Apply body anchor priors ONLY as a tie-breaker for choosing the label
-            final_word = raw_word
             final_probs = raw_probs
 
             if body_anchors and isinstance(body_anchors, dict) and len(raw_probs) == len(labels):
@@ -476,11 +454,37 @@ class WordRecognizer:
                 sum_p = np.sum(weighted)
                 if sum_p > 1e-6:
                     final_probs = weighted / sum_p
-                    top_reweighted_idx = int(np.argmax(final_probs))
-                    if top_reweighted_idx < len(labels):
-                        final_word = labels[top_reweighted_idx]
 
             sorted_indices = np.argsort(final_probs)[::-1][:5]
+            top_idx = int(sorted_indices[0])
+            final_confidence = float(final_probs[top_idx])
+            final_word = labels[top_idx] if top_idx < len(labels) else '?'
+            final_entropy = -float(np.sum(final_probs * np.log(final_probs + 1e-9)))
+            final_margin = (
+                float(final_probs[sorted_indices[0]] - final_probs[sorted_indices[1]])
+                if len(sorted_indices) > 1 else final_confidence
+            )
+
+            is_rejected = (
+                final_word in ('NONE', 'IDLE', '?') or
+                final_confidence < CONFIDENCE_THRESHOLD_WORD or
+                final_margin < MARGIN_THRESHOLD_WORD or
+                final_entropy > max_entropy
+            )
+
+            rejection_reason = None
+            if is_rejected:
+                if final_word in ('NONE', 'IDLE'):
+                    rejection_reason = 'idle_detected'
+                elif final_confidence < CONFIDENCE_THRESHOLD_WORD:
+                    rejection_reason = 'low_confidence'
+                elif final_margin < MARGIN_THRESHOLD_WORD:
+                    rejection_reason = 'low_margin'
+                elif final_entropy > max_entropy:
+                    rejection_reason = 'high_entropy'
+                else:
+                    rejection_reason = 'unknown_gesture'
+
             top_scores = {
                 labels[i]: round(float(final_probs[i]), 4)
                 for i in sorted_indices if i < len(labels)
@@ -492,9 +496,9 @@ class WordRecognizer:
 
             return {
                 'word': '?' if is_rejected else final_word,
-                'confidence': round(raw_confidence, 4),
-                'margin': round(margin, 4),
-                'entropy': round(entropy, 4),
+                'confidence': round(final_confidence, 4),
+                'margin': round(final_margin, 4),
+                'entropy': round(final_entropy, 4),
                 'mode': mode,
                 'rejected': bool(is_rejected),
                 'rejection_reason': rejection_reason,

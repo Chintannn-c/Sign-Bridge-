@@ -62,7 +62,13 @@ export const CameraView = ({ isActive, onRecognitionUpdate, onSendMessage }) => 
         }
         setIsFullscreen(false);
       }
-      if ((e.key === 'f' || e.key === 'F') && !['INPUT', 'TEXTAREA'].includes(e.target?.tagName) && isCameraOn) {
+      if (
+        (e.key === 'f' || e.key === 'F') &&
+        !e.ctrlKey && !e.metaKey && !e.altKey &&
+        !['INPUT', 'TEXTAREA'].includes(e.target?.tagName) &&
+        !e.target?.isContentEditable &&
+        isCameraOn
+      ) {
         toggleFullscreen();
       }
     };
@@ -82,14 +88,15 @@ export const CameraView = ({ isActive, onRecognitionUpdate, onSendMessage }) => 
   }, [webcamVideoRef, videoElement]);
 
   // Recognition state machine with dual letter & word modes and automatic snapshot fallback
-  const recognition = useGestureRecognition({ enabled: isLive && isCameraOn, videoElement, onSendMessage });
+  const recognition = useGestureRecognition({ enabled: isLive && isCameraOn, onSendMessage });
 
   // MediaPipe hands integration (dedicated 2-hand detection, 0.25 confidence, 0ms throttle)
   const detection = useHandDetection({
     videoElement: videoElement,
     enabled: isLive && isCameraOn && !!videoElement,
     onLandmarks: recognition.processLandmarks,
-    throttleMs: 0
+    throttleMs: 0,
+    preferredPipeline: recognition.recognitionMode === 'word' ? 'holistic' : 'hands',
   });
 
   const recognitionRef = useRef(recognition);
@@ -110,7 +117,6 @@ export const CameraView = ({ isActive, onRecognitionUpdate, onSendMessage }) => 
     recognition.detectedSign,
     recognition.detectedLetter,
     recognition.detectedWord,
-    recognition.confidence,
     recognition.sentenceBuffer,
     recognition.recognitionMode,
     recognition.guidance,
@@ -329,9 +335,6 @@ export const CameraView = ({ isActive, onRecognitionUpdate, onSendMessage }) => 
 
             {/* Real-time Tracking Overlay — kept mounted while camera is live so trails/ripples survive brief flickers */}
             <HandTrackingOverlay
-              landmarks={detection.landmarkData}
-              poseLandmarks={detection.poseData}
-              bodyAnchors={detection.bodyAnchors}
               rawLandmarksRef={detection.rawLandmarksRef}
               width={videoElement?.videoWidth || 640}
               height={videoElement?.videoHeight || 480}

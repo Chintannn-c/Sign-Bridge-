@@ -17,7 +17,7 @@ import { computeHandOverlap } from '../components/SignLanguageAssistant/overlayE
 const MEDIAPIPE_HOLISTIC_CDN = 'https://cdn.jsdelivr.net/npm/@mediapipe/holistic@0.5.1675471629/holistic.min.js';
 const MEDIAPIPE_HANDS_CDN = 'https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4.1675469240/hands.min.js';
 
-// ponytail: modelComplexity: 1 stabilizes overlapping/moving hands; drop to 0 if CPU FPS < 20
+// Adaptive complexity: starts at 1 for overlapping/moving hands and steps down to 0 if FPS stays < 20
 const HANDS_OPTIONS = {
   maxNumHands: 2,
   modelComplexity: 1,
@@ -34,6 +34,9 @@ const HOLISTIC_OPTIONS = {
   minDetectionConfidence: 0.45,
   minTrackingConfidence: 0.40,
 };
+
+const LOW_FPS_THRESHOLD = 20;
+const LOW_FPS_STREAK_LIMIT = 1;
 
 const COAST_MAX_FRAMES = 4;
 
@@ -186,14 +189,11 @@ export function useHandDetection({
   enabled = false,
   onLandmarks = null,
   throttleMs = 35,
-  preferredPipeline = 'holistic',
+  preferredPipeline = 'hands',
 }) {
   const [pipelineMode, setPipelineMode] = useState(preferredPipeline); // 'hands' | 'holistic'
   const [isLoaded, setIsLoaded] = useState(false);
   const [isDetecting, setIsDetecting] = useState(false);
-  const [landmarkData, setLandmarkData] = useState(null);
-  const [poseData, setPoseData] = useState(null);
-  const [bodyAnchors, setBodyAnchors] = useState(null);
   const [handCount, setHandCount] = useState(0);
   const [error, setError] = useState(null);
   const [fps, setFps] = useState(0);
@@ -201,15 +201,28 @@ export function useHandDetection({
   const lastFpsTimeRef = useRef(performance.now());
 
   const trackerRef = useRef(null);
+  const modelComplexityRef = useRef(1);
+  const lowFpsStreakRef = useRef(0);
   const lastCallRef = useRef(0);
   const lastUiRef = useRef(0);
   const isProcessingRef = useRef(false);
-  const smootherRef = useRef(new LandmarkSmoother(42, 1.2, 0.20, COAST_MAX_FRAMES));
+  const smootherRef = useRef(new LandmarkSmoother(42, 1.5, 0.25, COAST_MAX_FRAMES));
   const prevHandsRef = useRef({ left: null, right: null, lostL: 0, lostR: 0 });
-  const lastValidHandsRef = useRef({ landmarks: null, poseLandmarks: null, bodyAnchors: null, missingFrames: 0 });
+  const lastValidHandsRef = useRef({
+    left: null,
+    right: null,
+    missingL: 0,
+    missingR: 0,
+    poseLandmarks: null,
+    bodyAnchors: null,
+  });
   // Smoothed landmarks ref: written every MediaPipe frame, read by overlay rAF loop (zero-lag display)
   const rawLandmarksRef = useRef({ landmarks: null, poseLandmarks: null, bodyAnchors: null });
   const frameCaptureTimeRef = useRef(0);
+
+  useEffect(() => {
+    setPipelineMode(preferredPipeline);
+  }, [preferredPipeline]);
 
   const togglePipelineMode = useCallback(() => {
     setPipelineMode(prev => (prev === 'hands' ? 'holistic' : 'hands'));
@@ -223,51 +236,85 @@ export function useHandDetection({
   const processDetectionFrame = useCallback(({ separation, pose = null, anchors = null, uiIntervalMs = 33 }) => {
     const props = latestProps.current;
     if (!props.enabled) {
-      setIsDetecting(false);
-      setLandmarkData(null);
-      setPoseData(null);
-      setBodyAnchors(null);
+      setIsDetecting(prev => (prev ? false : prev));
       return;
     }
 
-    const nHands = separation.count;
     const hasPose = Boolean(pose && pose.length >= 25);
     const t = performance.now();
     const shouldUpdateUi = (t - lastUiRef.current > uiIntervalMs);
+    const lastValid = lastValidHandsRef.current;
 
-    if (nHands > 0) {
-      const rawFlat = flattenHands(separation.leftHand, separation.rightHand);
+    // Per-hand coasting: hold each hand independently across 1..COAST_MAX_FRAMES drops
+    // so single-hand occlusion during two-hand signs doesn't zero out 63 floats.
+    let effectiveLeft = separation.leftHand;
+    let effectiveRight = separation.rightHand;
+    let coastedLeft = false;
+    let coastedRight = false;
+
+    if (effectiveLeft) {
+      lastValid.left = effectiveLeft;
+      lastValid.missingL = 0;
+    } else if (lastValid.left && lastValid.missingL < COAST_MAX_FRAMES) {
+      lastValid.missingL += 1;
+      effectiveLeft = lastValid.left;
+      coastedLeft = true;
+    } else {
+      lastValid.left = null;
+      lastValid.missingL = 0;
+    }
+
+    if (effectiveRight) {
+      lastValid.right = effectiveRight;
+      lastValid.missingR = 0;
+    } else if (lastValid.right && lastValid.missingR < COAST_MAX_FRAMES) {
+      lastValid.missingR += 1;
+      effectiveRight = lastValid.right;
+      coastedRight = true;
+    } else {
+      lastValid.right = null;
+      lastValid.missingR = 0;
+    }
+
+    const effectiveCount = (effectiveLeft ? 1 : 0) + (effectiveRight ? 1 : 0);
+    const hasFreshHand = separation.count > 0;
+
+    if (effectiveCount > 0) {
+      const effectivePose = pose ?? lastValid.poseLandmarks;
+      const effectiveAnchors = anchors ?? lastValid.bodyAnchors;
+      if (pose) lastValid.poseLandmarks = pose;
+      if (anchors) lastValid.bodyAnchors = anchors;
+
+      const rawFlat = flattenHands(effectiveLeft, effectiveRight);
       const captureTs = frameCaptureTimeRef.current || t;
       const smoothedLandmarks = smootherRef.current.smooth(rawFlat, captureTs);
 
-      lastValidHandsRef.current = {
+      rawLandmarksRef.current = {
         landmarks: smoothedLandmarks,
-        poseLandmarks: pose,
-        bodyAnchors: anchors,
-        missingFrames: 0,
+        poseLandmarks: effectivePose,
+        bodyAnchors: effectiveAnchors,
       };
-      rawLandmarksRef.current = { landmarks: smoothedLandmarks, poseLandmarks: pose, bodyAnchors: anchors };
 
       if (shouldUpdateUi) {
         lastUiRef.current = t;
-        setHandCount(nHands);
-        setIsDetecting(true);
-        setPoseData(pose);
-        setBodyAnchors(anchors);
-        setLandmarkData(smoothedLandmarks);
+        setHandCount(prev => (prev === effectiveCount ? prev : effectiveCount));
+        setIsDetecting(prev => (prev ? prev : true));
       }
 
+      // Forward to recognition when at least one hand is freshly detected
+      // (if both hands are only coasting, keep overlay steady without duplicating stale inference)
       const now = Date.now();
-      if (props.onLandmarks && (now - lastCallRef.current) >= props.throttleMs) {
+      if (hasFreshHand && props.onLandmarks && (now - lastCallRef.current) >= props.throttleMs) {
         lastCallRef.current = now;
-        const handednessStr = nHands >= 2 ? 'Both Hands' : (separation.leftHand ? 'Left' : 'Right');
+        const handednessStr = effectiveCount >= 2 ? 'Both Hands' : (effectiveLeft ? 'Left' : 'Right');
         const handOverlap = computeHandOverlap(smoothedLandmarks);
         try {
-          props.onLandmarks(smoothedLandmarks, nHands, handednessStr, {
-            poseLandmarks: pose,
-            bodyAnchors: anchors,
+          props.onLandmarks(smoothedLandmarks, effectiveCount, handednessStr, {
+            poseLandmarks: effectivePose,
+            bodyAnchors: effectiveAnchors,
             handOverlap,
             captureTime: captureTs,
+            coasted: { left: coastedLeft, right: coastedRight },
           });
         } catch (cbErr) {
           console.error('onLandmarks callback error:', cbErr);
@@ -276,34 +323,29 @@ export function useHandDetection({
       return;
     }
 
-    // Coast briefly across 1..COAST_MAX_FRAMES drops so blur/occlusion flickers don't blink off
-    const lastValid = lastValidHandsRef.current;
-    if (lastValid.landmarks && lastValid.missingFrames < COAST_MAX_FRAMES) {
-      lastValid.missingFrames += 1;
-      rawLandmarksRef.current = {
-        landmarks: lastValid.landmarks,
-        poseLandmarks: pose ?? lastValid.poseLandmarks,
-        bodyAnchors: anchors ?? lastValid.bodyAnchors,
-      };
-      return;
-    }
-
-    lastValidHandsRef.current = { landmarks: null, poseLandmarks: null, bodyAnchors: null, missingFrames: 0 };
+    lastValidHandsRef.current = {
+      left: null,
+      right: null,
+      missingL: 0,
+      missingR: 0,
+      poseLandmarks: null,
+      bodyAnchors: null,
+    };
     rawLandmarksRef.current = { landmarks: null, poseLandmarks: pose, bodyAnchors: anchors };
     smootherRef.current.reset();
 
     if (shouldUpdateUi) {
       lastUiRef.current = t;
-      setHandCount(0);
-      setIsDetecting(hasPose);
-      setPoseData(pose);
-      setBodyAnchors(anchors);
-      setLandmarkData(null);
+      setHandCount(prev => (prev === 0 ? prev : 0));
+      setIsDetecting(prev => (prev === hasPose ? prev : hasPose));
     }
 
-    if (props.onLandmarks && !hasPose) {
+    if (props.onLandmarks) {
       try {
-        props.onLandmarks(null, 0, null, null);
+        props.onLandmarks(null, 0, null, {
+          poseLandmarks: pose,
+          bodyAnchors: anchors,
+        });
       } catch (cbErr) {
         console.error('empty onLandmarks callback error:', cbErr);
       }
@@ -363,18 +405,13 @@ export function useHandDetection({
               const rightHand = results.rightHandLandmarks || null;
               const pose = results.poseLandmarks || null;
 
-              const rawHands = [];
-              const rawHandedness = [];
-              if (leftHand) {
-                rawHands.push(leftHand);
-                rawHandedness.push({ label: 'Left', score: 0.9 });
-              }
-              if (rightHand) {
-                rawHands.push(rightHand);
-                rawHandedness.push({ label: 'Right', score: 0.9 });
-              }
-
-              const separation = trackAndSeparateHands(rawHands, rawHandedness, prevHandsRef.current);
+              // Trust Holistic's pose-anchored left/right hand assignment directly
+              // so crossing hands are never swapped by centroid distance matching.
+              const separation = {
+                leftHand,
+                rightHand,
+                count: (leftHand ? 1 : 0) + (rightHand ? 1 : 0),
+              };
 
               // Extract Upper-Body Anchors
               let anchors = null;
@@ -433,6 +470,8 @@ export function useHandDetection({
             });
 
             trackerRef.current = holistic;
+            modelComplexityRef.current = HOLISTIC_OPTIONS.modelComplexity;
+            lowFpsStreakRef.current = 0;
             setIsLoaded(true);
             return;
           }
@@ -456,6 +495,8 @@ export function useHandDetection({
           });
 
           trackerRef.current = hands;
+          modelComplexityRef.current = HANDS_OPTIONS.modelComplexity;
+          lowFpsStreakRef.current = 0;
           setIsLoaded(true);
         } else {
           setError('Model failed to load');
@@ -480,8 +521,17 @@ export function useHandDetection({
         trackerRef.current = null;
       }
       setIsLoaded(false);
+      modelComplexityRef.current = 1;
+      lowFpsStreakRef.current = 0;
       prevHandsRef.current = { left: null, right: null, lostL: 0, lostR: 0 };
-      lastValidHandsRef.current = { landmarks: null, poseLandmarks: null, bodyAnchors: null, missingFrames: 0 };
+      lastValidHandsRef.current = {
+        left: null,
+        right: null,
+        missingL: 0,
+        missingR: 0,
+        poseLandmarks: null,
+        bodyAnchors: null,
+      };
       rawLandmarksRef.current = { landmarks: null, poseLandmarks: null, bodyAnchors: null };
       smoother.reset();
     };
@@ -511,9 +561,25 @@ export function useHandDetection({
             fpsFrameCountRef.current++;
             const nowT = performance.now();
             if (nowT - lastFpsTimeRef.current >= 1000) {
-              setFps(Math.round((fpsFrameCountRef.current * 1000) / (nowT - lastFpsTimeRef.current)));
+              const currentFps = Math.round((fpsFrameCountRef.current * 1000) / (nowT - lastFpsTimeRef.current));
+              setFps(currentFps);
               fpsFrameCountRef.current = 0;
               lastFpsTimeRef.current = nowT;
+
+              if (modelComplexityRef.current > 0 && currentFps > 0 && currentFps < LOW_FPS_THRESHOLD) {
+                lowFpsStreakRef.current += 1;
+                if (lowFpsStreakRef.current >= LOW_FPS_STREAK_LIMIT && trackerRef.current?.setOptions) {
+                  modelComplexityRef.current = 0;
+                  lowFpsStreakRef.current = 0;
+                  try {
+                    trackerRef.current.setOptions({ modelComplexity: 0 });
+                  } catch {
+                    // ignore if tracker doesn't support live option updates
+                  }
+                }
+              } else {
+                lowFpsStreakRef.current = 0;
+              }
             }
           } catch (sendErr) {
             console.warn('Frame processing dropped:', sendErr);
@@ -550,9 +616,6 @@ export function useHandDetection({
   return {
     isLoaded,
     isDetecting,
-    landmarkData,
-    poseData,
-    bodyAnchors,
     handCount,
     pipelineMode,
     togglePipelineMode,

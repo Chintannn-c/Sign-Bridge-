@@ -46,6 +46,9 @@ class TestGroqManager(unittest.TestCase):
     def setUp(self):
         self.manager = GroqManager()
         self.manager.key_manager.reset_health()
+        discover_patch = patch.object(ModelSelector, "discover_models_for_key", return_value=None)
+        discover_patch.start()
+        self.addCleanup(discover_patch.stop)
 
     def test_mask_key(self):
         """Verify API keys are masked for logs."""
@@ -73,6 +76,20 @@ class TestGroqManager(unittest.TestCase):
 
         e_bad_req = Exception("400 invalid_request_error: Invalid parameter")
         self.assertEqual(ErrorClassifier.classify(e_bad_req)[0], GroqErrorType.INVALID_REQUEST)
+
+        e_429_quota = Exception("429 ResourceExhausted: exceeded your current quota")
+        self.assertEqual(ErrorClassifier.classify(e_429_quota)[0], GroqErrorType.QUOTA_EXHAUSTED)
+
+        e_perm = Exception("403 permission_denied: model access denied")
+        self.assertEqual(ErrorClassifier.classify(e_perm)[0], GroqErrorType.PERMISSION_ERROR)
+
+    def test_quota_exhausted_recovers_after_cooldown(self):
+        k1 = self.manager.key_manager.keys[0]
+        self.manager.key_manager.record_failure(k1, GroqErrorType.QUOTA_EXHAUSTED, "quota exceeded")
+        self.assertEqual(k1.status, GroqKeyStatus.QUOTA_EXHAUSTED)
+        self.assertFalse(k1.is_available(now=k1.cooldown_until - 1))
+        self.assertTrue(k1.is_available(now=k1.cooldown_until + 1))
+        self.assertEqual(k1.status, GroqKeyStatus.AVAILABLE)
 
     def test_scenario_1_key1_works(self):
         """Scenario 1: Key 1 works normally -> Returns response immediately."""

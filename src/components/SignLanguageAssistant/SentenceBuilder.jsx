@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Delete, Trash2, Volume2, Sparkles, Hand, Clock, Send } from 'lucide-react';
+import { Delete, Trash2, Volume2, PenLine, Hand, Clock, Send } from 'lucide-react';
 
 export const SentenceBuilder = React.memo(({
   sentence,
@@ -43,9 +43,11 @@ export const SentenceBuilder = React.memo(({
       {inactivityCountdown !== null && sentence ? (
         <div
           key="countdown-pill"
+          role="status"
+          aria-live="polite"
           className="draft-status-pill countdown-pill sb-pop-in"
         >
-          <Clock size={13} className="animate-spin text-indigo-500" />
+          <Clock size={13} aria-hidden="true" className="animate-spin" />
           <span>Auto-sending in <strong>{inactivityCountdown}s</strong></span>
           {onCancelCountdown && (
             <button
@@ -120,7 +122,7 @@ export const SentenceBuilder = React.memo(({
               disabled={!sentence || isRefining}
               title="Refine sentence with AI"
             >
-              <Sparkles size={13} className={isRefining ? 'animate-spin' : ''} />
+              <PenLine size={13} aria-hidden="true" className={isRefining ? 'animate-spin' : ''} />
               <span>{isRefining ? 'Refining...' : 'AI Refine'}</span>
             </button>
           )}
@@ -131,18 +133,20 @@ export const SentenceBuilder = React.memo(({
             onClick={handleSpeak} 
             disabled={!sentence} 
             title="Speak aloud"
+            aria-label="Speak sentence aloud"
           >
-            <Volume2 size={13} />
+            <Volume2 size={13} aria-hidden="true" />
           </button>
           
           {onToggleAutoSend && (
             <button
               type="button"
               onClick={onToggleAutoSend}
+              aria-pressed={autoSendEnabled}
               className={`draft-btn btn-toggle ${autoSendEnabled ? 'is-active' : ''}`}
               title="Toggle Hands-Free Auto-Send on Hand Drop"
             >
-              <Hand size={12} />
+              <Hand size={12} aria-hidden="true" />
               <span>Auto-Send</span>
               {autoSendEnabled && <span className="draft-toggle-dot" />}
             </button>

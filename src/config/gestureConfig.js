@@ -34,7 +34,7 @@ export const GESTURE_CONFIG = {
 
   // 5. Resting / Idle Hand Detection
   IDLE_WRIST_Y_THRESHOLD: 0.91,      // Wrist below 91% of camera frame treated as resting on desk
-  MIN_HAND_SPAN: 0.035,              // Minimum bounding box dimension for an intentional gesture
+  MIN_HAND_SPAN: 0.04,               // Minimum bounding box dimension for an intentional gesture
 
   // 6. Debug & Developer Tools
   DEBUG_OVERLAY_ENABLED: false,      // Display live debug metrics HUD overlay on camera

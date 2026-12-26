@@ -97,17 +97,24 @@ export class LandmarkSmoother {
   smooth(landmarks, timestamp = performance.now()) {
     if (!landmarks || landmarks.length === 0) return landmarks;
 
-    // Detect slot swap / large sudden jump per hand (e.g. wrist jumping > ~26% of frame)
+    // Detect slot swap / large sudden jump per hand (scaled by elapsed frame time)
     // and reset that hand's filters so it snaps immediately without dragging ghost points.
     for (let h = 0; h < 2; h++) {
       const wIdx = h * 63;
       if (wIdx < landmarks.length && (landmarks[wIdx] !== 0 || landmarks[wIdx + 1] !== 0)) {
-        const fX = this.filters[wIdx]?.xFilter;
-        const fY = this.filters[wIdx + 1]?.xFilter;
+        const filterX = this.filters[wIdx];
+        const filterY = this.filters[wIdx + 1];
+        const fX = filterX?.xFilter;
+        const fY = filterY?.xFilter;
         if (fX && fY && fX.initialized && fY.initialized) {
           const dx = landmarks[wIdx] - fX.y;
           const dy = landmarks[wIdx + 1] - fY.y;
-          if (dx * dx + dy * dy > 0.07) {
+          const dtSec = filterX.lastTime !== null
+            ? Math.max((timestamp - filterX.lastTime) / 1000.0, 1 / 60)
+            : 1 / 30;
+          const frameScale = Math.max(1, dtSec * 30);
+          const jumpThresholdSq = Math.min(0.25, 0.07 * frameScale * frameScale);
+          if (dx * dx + dy * dy > jumpThresholdSq) {
             this.resetHand(h);
           }
         }

@@ -29,9 +29,18 @@ export function useISLTranslation() {
   const scenarioIdxRef = useRef(0);
   const exchangeIdxRef = useRef(0);
   const timerRef = useRef(null);
+  const activeStreamRef = useRef(null);
+  const requestSeqRef = useRef(0);
+  const isMountedRef = useRef(true);
 
-  useEffect(() => () => {
-    if (timerRef.current) clearInterval(timerRef.current);
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      requestSeqRef.current += 1;
+      activeStreamRef.current = null;
+      if (timerRef.current) clearInterval(timerRef.current);
+    };
   }, []);
 
   // ─── Core Message System ────────────────────────────────────────────────
@@ -63,39 +72,29 @@ export function useISLTranslation() {
     setIsStreamingHuman(false);
     setIsStreamingRobot(false);
 
-    if (targetSide === 'human') {
-      setActiveSide('human');
-      setIsStreamingHuman(true);
-      setHumanText(fullText);
-      setHumanStreamText('');
+    const isHuman = targetSide === 'human';
+    const setFull = isHuman ? setHumanText : setRobotText;
+    const setStream = isHuman ? setHumanStreamText : setRobotStreamText;
+    const setStreaming = isHuman ? setIsStreamingHuman : setIsStreamingRobot;
 
-      timerRef.current = setInterval(() => {
-        charIdx += 1;
-        setHumanStreamText(fullText.slice(0, charIdx));
-        if (charIdx >= fullText.length) {
-          clearInterval(timerRef.current);
-          setIsStreamingHuman(false);
-          addMessage('human', fullText);
-          if (onDone) onDone();
-        }
-      }, 45);
-    } else {
-      setActiveSide('robot');
-      setIsStreamingRobot(true);
-      setRobotText(fullText);
-      setRobotStreamText('');
+    activeStreamRef.current = { side: targetSide, text: fullText };
+    setActiveSide(targetSide);
+    setStreaming(true);
+    setFull(fullText);
+    setStream('');
 
-      timerRef.current = setInterval(() => {
-        charIdx += 1;
-        setRobotStreamText(fullText.slice(0, charIdx));
-        if (charIdx >= fullText.length) {
-          clearInterval(timerRef.current);
-          setIsStreamingRobot(false);
-          addMessage('robot', fullText);
-          if (onDone) onDone();
-        }
-      }, 55);
-    }
+    timerRef.current = setInterval(() => {
+      charIdx += 1;
+      setStream(fullText.slice(0, charIdx));
+      if (charIdx >= fullText.length) {
+        clearInterval(timerRef.current);
+        timerRef.current = null;
+        activeStreamRef.current = null;
+        setStreaming(false);
+        addMessage(targetSide, fullText);
+        if (onDone) onDone();
+      }
+    }, isHuman ? 45 : 55);
   }, [addMessage]);
 
 
@@ -162,17 +161,20 @@ export function useISLTranslation() {
 
   // ─── DEMO MODE: Simulated Conversation ──────────────────────────────────
   const triggerNextHuman = useCallback(() => {
+    const seq = ++requestSeqRef.current;
     setIsAutoDemo(false);
     const text = HUMAN_INPUT_POOL[Math.floor(Math.random() * HUMAN_INPUT_POOL.length)];
     const cleanText = text.replace(/[\u{1F600}-\u{1F64F}\u{1F300}-\u{1F5FF}\u{1F680}-\u{1F6FF}\u{2600}-\u{26FF}\u{2700}-\u{27BF}]/gu, '').trim();
 
     streamText('human', text, async () => {
       const aiAnswer = await fetchAIAnswer(cleanText);
+      if (!isMountedRef.current || seq !== requestSeqRef.current) return;
       streamText('robot', aiAnswer);
     });
   }, [streamText, fetchAIAnswer]);
 
   const triggerNextRobot = useCallback(() => {
+    requestSeqRef.current += 1;
     setIsAutoDemo(false);
     const text = ROBOT_INPUT_POOL[Math.floor(Math.random() * ROBOT_INPUT_POOL.length)];
     streamText('robot', text);
@@ -181,8 +183,17 @@ export function useISLTranslation() {
   const sendMessage = useCallback((customText, sender = 'human') => {
     if (!customText || !customText.trim()) return;
     const cleanText = customText.trim();
+    const seq = ++requestSeqRef.current;
     setIsAutoDemo(false);
-    if (timerRef.current) clearInterval(timerRef.current);
+    if (timerRef.current) {
+      clearInterval(timerRef.current);
+      timerRef.current = null;
+    }
+    if (activeStreamRef.current) {
+      const pending = activeStreamRef.current;
+      activeStreamRef.current = null;
+      addMessage(pending.side, pending.text);
+    }
 
     if (sender === 'robot') {
       addMessage('robot', cleanText);
@@ -203,6 +214,7 @@ export function useISLTranslation() {
 
     (async () => {
       const aiAnswer = (await fetchAIAnswer(cleanText)) || "Got it! How can I help with that?";
+      if (!isMountedRef.current || seq !== requestSeqRef.current) return;
       streamText('robot', aiAnswer);
       await simplifyAndSign(aiAnswer);
     })();
@@ -210,8 +222,13 @@ export function useISLTranslation() {
 
 
   const clearAll = useCallback(() => {
+    requestSeqRef.current += 1;
     setIsAutoDemo(false);
-    if (timerRef.current) clearInterval(timerRef.current);
+    activeStreamRef.current = null;
+    if (timerRef.current) {
+      clearInterval(timerRef.current);
+      timerRef.current = null;
+    }
     setHumanText('');
     setRobotText('');
     setHumanStreamText('');

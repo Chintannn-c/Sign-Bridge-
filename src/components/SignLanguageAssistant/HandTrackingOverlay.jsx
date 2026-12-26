@@ -154,16 +154,15 @@ const HandTrackingOverlayComponent = ({
       ctx.lineCap = 'round';
       ctx.lineJoin = 'round';
 
+      ctx.beginPath();
       for (const [a, b] of POSE_CONNECTIONS) {
         const pA = getPosePoint(a);
         const pB = getPosePoint(b);
         if (!pA || !pB) continue;
-
-        ctx.beginPath();
         ctx.moveTo(pA.x, pA.y);
         ctx.lineTo(pB.x, pB.y);
-        ctx.stroke();
       }
+      ctx.stroke();
 
       // Draw Chest Centroid & Sternum Link when finite numeric x/y exist
       if (
@@ -251,16 +250,15 @@ const HandTrackingOverlayComponent = ({
         ctx.lineCap = 'round';
         ctx.lineJoin = 'round';
 
+        ctx.beginPath();
         for (const [a, b] of HAND_CONNECTIONS) {
           const pA = points[a];
           const pB = points[b];
           if (!isPresent(pA.x, pA.y) || !isPresent(pB.x, pB.y)) continue;
-
-          ctx.beginPath();
           ctx.moveTo(pA.x, pA.y);
           ctx.lineTo(pB.x, pB.y);
-          ctx.stroke();
         }
+        ctx.stroke();
 
         // Motion trails limited by elapsed age (~90ms)
         const handTrails = trailsRef.current[hand] || {};
