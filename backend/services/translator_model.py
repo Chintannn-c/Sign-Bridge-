@@ -216,13 +216,28 @@ class TranslatorModel:
         hybrid_temperature = self.HYBRID_TEMPERATURE
         metadata = {}
 
-        # Load ST-GCN if available
-        if os.path.exists(STGCN_MODEL_PATH):
+        # Load XGBoost first — outperforms the 0.90/0.10 hybrid on val/test acc, recall & F1
+        if os.path.exists(XGB_MODEL_PATH):
+            try:
+                with open(XGB_MODEL_PATH, 'rb') as f:
+                    xgb_model = pickle.load(f)
+                if os.path.exists(XGB_META_PATH):
+                    with open(XGB_META_PATH, 'r', encoding='utf-8') as f:
+                        xgb_meta = json.load(f)
+                    xgb_feature_mode = xgb_meta.get('feature_name', 'geometric_invariants_208d')
+                    metadata = xgb_meta
+                logger.info(f"Loaded XGBoost model from {XGB_MODEL_PATH} (features={xgb_feature_mode})")
+            except Exception as e:
+                logger.warning(f"Failed to load XGBoost model: {e}")
+
+        # Skip ST-GCN (and torch load) unless XGBoost is missing or USE_HYBRID_ENSEMBLE=1
+        use_hybrid = os.getenv('USE_HYBRID_ENSEMBLE', '0').lower() in ('1', 'true', 'yes')
+        if (xgb_model is None or use_hybrid) and os.path.exists(STGCN_MODEL_PATH):
             try:
                 import torch
                 from models.st_gcn import STGCNHandClassifier
 
-                if os.path.exists(STGCN_META_PATH):
+                if not metadata and os.path.exists(STGCN_META_PATH):
                     with open(STGCN_META_PATH, 'r', encoding='utf-8') as f:
                         metadata = json.load(f)
 
@@ -239,21 +254,6 @@ class TranslatorModel:
                 logger.info(f"Loaded ST-GCN Kinematic Graph model from {STGCN_MODEL_PATH} (pooling={pooling})")
             except Exception as e:
                 logger.warning(f"Failed to load ST-GCN model: {e}")
-
-        # Load XGBoost if available
-        if os.path.exists(XGB_MODEL_PATH):
-            try:
-                with open(XGB_MODEL_PATH, 'rb') as f:
-                    xgb_model = pickle.load(f)
-                if os.path.exists(XGB_META_PATH):
-                    with open(XGB_META_PATH, 'r', encoding='utf-8') as f:
-                        xgb_meta = json.load(f)
-                    xgb_feature_mode = xgb_meta.get('feature_name', 'geometric_invariants_208d')
-                    if not metadata:
-                        metadata = xgb_meta
-                logger.info(f"Loaded XGBoost model from {XGB_MODEL_PATH} (features={xgb_feature_mode})")
-            except Exception as e:
-                logger.warning(f"Failed to load XGBoost model: {e}")
 
         # Determine best operating mode and bind truthful metadata
         model = None
@@ -426,7 +426,7 @@ class TranslatorModel:
                 'rejection_reason': rejection_reason,
                 'all_scores': top_scores,
                 'top_k': top_k,
-                'needs_crop': bool(is_rejected or confidence < 0.85 or margin < 0.15),
+                'needs_crop': is_rejected or confidence < 0.85 or margin < 0.15,
             }
         except LandmarkValidationError as e:
             logger.warning(f"Ensemble prediction skipped — bad input: {e}")
